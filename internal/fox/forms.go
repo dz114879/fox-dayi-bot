@@ -1,0 +1,240 @@
+package fox
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/events"
+
+	"fox-dayi-bot/internal/broadcast"
+	"fox-dayi-bot/internal/community"
+	"fox-dayi-bot/internal/config"
+	"fox-dayi-bot/internal/discordapi"
+	"fox-dayi-bot/internal/moderation"
+	"fox-dayi-bot/internal/view"
+)
+
+type draft struct {
+	selections []int64
+	kind       string
+	linked     bool
+	request    moderation.Request
+	review     moderation.Action
+	user       community.ID
+	id         int64
+	exemptions map[int64]string
+	approval   bool
+	why        string
+	job        broadcast.Job
+	jobList    []broadcast.Job
+	query      string
+	previews   []previewDraft
+	recall     []broadcast.Record
+}
+
+// disgo v0.21 emits disabled on selects even though modal labels forbid it.
+type modalMenu struct{ discord.LabelSubComponent }
+
+func (m modalMenu) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(m.LabelSubComponent)
+	if err != nil {
+		return nil, err
+	}
+	var obj map[string]json.RawMessage
+	if err = json.Unmarshal(b, &obj); err != nil {
+		return nil, err
+	}
+	delete(obj, "disabled")
+	return json.Marshal(obj)
+}
+
+func messageMode(name string) moderation.Mode {
+	switch name {
+	case "愉悦送走":
+		return moderation.Normal
+	case "远距送走":
+		return moderation.Remote
+	case "预约送走":
+		return moderation.Appointment
+	}
+	return ""
+}
+func (a *App) messageForm(ctx context.Context, e *events.InteractionCreate, who caller, d discord.MessageCommandInteractionData, mode moderation.Mode) error {
+	if who.tier < config.Trusted {
+		return private(ctx, e, denied)
+	}
+	m := d.TargetMessage()
+	if m.ID == 0 || m.ID != d.TargetID() || m.ChannelID != who.channel || m.GuildID != nil && *m.GuildID != who.guild || m.Author.ID == 0 {
+		return private(ctx, e, "请检查目标消息和读取权限。")
+	}
+	if m.Author.Bot || m.Author.ID == a.botID {
+		return private(ctx, e, "请选择社区成员发送的消息。")
+	}
+	r := moderation.Request{Mode: mode, Nonce: e.ID().String(), Source: discordapi.Source(m, who.guild)}
+	return a.penaltyForm(ctx, e, who, draft{kind: "punish", request: r})
+}
+func (a *App) linkForm(ctx context.Context, e *events.InteractionCreate, who caller, d discord.SlashCommandInteractionData) error {
+	l, ok := parseLink(d.String("链接"))
+	if !ok || l.guild != who.guild {
+		return private(ctx, e, "请使用当前服务器内的完整消息链接。")
+	}
+	mode := moderation.Normal
+	switch d.String("方式") {
+	case "远距":
+		mode = moderation.Remote
+	case "普通":
+	default:
+		return private(ctx, e, expired)
+	}
+	r := moderation.Request{Mode: mode, Nonce: e.ID().String(), Source: community.Message{Guild: l.guild, Channel: l.channel, ID: l.message}}
+	return a.penaltyForm(ctx, e, who, draft{kind: "punish", linked: true, request: r})
+}
+func (a *App) modal(ctx context.Context, e *events.InteractionCreate, who caller, d draft, m discord.ModalCreate) error {
+	if who.tier < config.Trusted {
+		return private(ctx, e, denied)
+	}
+	id := a.panels.add(who, panel{kind: formPanel, draft: &d}, a.now())
+	if id == "" {
+		return private(ctx, e, busy)
+	}
+	m.CustomID = buttonID(id, "submit", 0)
+	err := respond(ctx, e, discord.InteractionResponseTypeModal, m)
+	if err != nil {
+		a.panels.consume(id)
+	}
+	return err
+}
+func (a *App) penaltyForm(ctx context.Context, e *events.InteractionCreate, who caller, d draft) error {
+	reasons := discord.NewStringSelectMenu("reason", "请选择原因",
+		discord.NewStringSelectMenuOption("违规第三方", "third").WithDefault(true),
+		discord.NewStringSelectMenuOption("付费云酒馆", "cloud"),
+		discord.NewStringSelectMenuOption("劝冲水", "flush"),
+		discord.NewStringSelectMenuOption("自定义", "custom")).WithRequired(true).WithMinValues(1).WithMaxValues(1)
+	name := map[moderation.Mode]string{moderation.Normal: "愉悦送走", moderation.Remote: "远距送走", moderation.Appointment: "预约送走"}[d.request.Mode]
+	m := discord.NewModalCreate("", name+" · "+a.jobs.label("punish")).
+		AddLabel("处理原因", modalMenu{reasons}).
+		AddLabel("自定义原因（选择自定义时填写）", discord.NewParagraphTextInput("custom").WithRequired(false).WithMaxLength(500))
+	if d.request.Mode == moderation.Appointment {
+		m = m.AddLabel("延迟时间", discord.NewShortTextInput("delay").WithRequired(true).WithPlaceholder("1m～120m，或 1h、2h").WithMaxLength(4))
+	}
+	return a.modal(ctx, e, who, d, m)
+}
+func (a *App) ask(who caller, d draft, pages ...string) reply {
+	s := panel{kind: confirmPanel, draft: &d, pages: pages, ownerOnly: d.job.Author != 0 && d.job.Author != who.user}
+	id := a.panels.add(who, s, a.now())
+	if id == "" {
+		return plain(busy)
+	}
+	return a.confirmation(id, s, 0)
+}
+
+func (a *App) confirmation(id string, s panel, index int) reply {
+	d := s.draft
+	label := "确认预览"
+	if a.jobs.enabled(d.kind) {
+		label = "确认执行"
+	}
+	if d.kind == "discardDraft" {
+		label = "确认删除草稿"
+	}
+	back := "取消"
+	if d.kind == "recallJob" && a.jobs.enabled(d.kind) {
+		label = "确认撤回并暂停"
+		if d.job.Status != "active" {
+			label = "确认撤回消息"
+		}
+	}
+	if d.kind == "cancelJob" || d.kind == "deleteJob" {
+		back = "保留任务"
+		if a.jobs.enabled(d.kind) {
+			label = "确认取消广播"
+			if d.kind == "deleteJob" {
+				label = "确认删除广播"
+			}
+		}
+	}
+	var buttons []discord.ActionRowSubComponent
+	if len(s.pages) > 1 {
+		buttons = pageButtons(id, "view", index, len(s.pages))
+	}
+	buttons = append(buttons, discord.NewDangerButton(label, buttonID(id, "confirm", 0)), discord.NewSecondaryButton(back, buttonID(id, "close", 0)))
+	return reply{text: "**" + a.jobs.label(d.kind) + " · 请核对**\n" + view.Clip(s.pages[index], 1750), rows: []discord.LayoutComponent{discord.NewActionRow(buttons...)}}
+}
+func (a *App) verifyMessage(ctx context.Context, p community.Principal, d *draft) bool {
+	s := d.request.Source
+	if !d.linked {
+		return !s.Bot && s.Author != 0 && s.Author != a.botID &&
+			community.CheckSourceAccess(ctx, a.cfg, a.jobs.source, p, a.botID, s.Guild, s.Channel) == nil
+	}
+	m, err := community.ReadSource(ctx, a.cfg, a.jobs.source, p, a.botID, s.Guild, s.Channel, s.ID)
+	if err != nil || s.Author != 0 && m.Author != s.Author {
+		return false
+	}
+	d.request.Source = m
+	return true
+}
+func (a *App) submit(ctx context.Context, who caller, p community.Principal, act action, data discord.ModalSubmitInteractionData) reply {
+	if who.tier < config.Trusted || !a.panels.consume(act.id) {
+		return plain(expired)
+	}
+	d := *act.panel.draft
+	if d.kind == "broadcast" {
+		return a.submitBroadcast(ctx, who, p, d, data)
+	}
+	if d.kind != "punish" {
+		return plain(expired)
+	}
+	choices := data.StringValues("reason")
+	if len(choices) != 1 {
+		return plain("请选择一个处理原因。")
+	}
+	d.request.ReasonKey = choices[0]
+	d.request.Custom = data.Text("custom")
+	d.request.Actor = p
+	if _, err := moderation.Reason(d.request.ReasonKey, d.request.Custom); err != nil {
+		return plain("请选择预设原因，或为自定义处理填写原因。")
+	}
+	if d.request.Mode == moderation.Appointment {
+		d.request.Delay = strings.TrimSpace(data.Text("delay"))
+		if _, err := moderation.Delay(d.request.Delay); err != nil {
+			return plain(err.Error())
+		}
+	}
+	if !a.verifyMessage(ctx, p, &d) {
+		return plain("请确认消息作者为社区成员，且你和 Fox 都能读取源频道及历史消息。语音频道还需连接权限，私有子区需已加入或有管理子区权限。")
+	}
+	if d.request.Mode == moderation.Normal {
+		return a.ask(who, d, a.plan(d.request))
+	}
+	return a.perform(ctx, who, p, d)
+}
+func (a *App) plan(r moderation.Request) string {
+	reason, _ := moderation.Reason(r.ReasonKey, r.Custom)
+	var text strings.Builder
+	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n来源 · <%s>", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Source.Link())
+	if r.Delay != "" {
+		fmt.Fprintf(&text, "\n预约延迟 · %s", r.Delay)
+	}
+	for _, g := range community.Scopes(a.cfg, r.Source.Guild) {
+		fmt.Fprintf(&text, "\n服务器 %d · 候选身份组 %s", g.Guild, idList(g.Roles))
+	}
+	return text.String()
+}
+func (a *App) perform(ctx context.Context, who caller, p community.Principal, d draft) reply {
+	r := d.request
+	r.Actor = p
+	if r.Mode == moderation.Normal {
+		r.ConfirmedBy = p.User
+	}
+	if !a.jobs.writes.Moderation {
+		return a.jobs.stop(a.plan(r))
+	}
+	report, err := a.jobs.mod.Start(ctx, r)
+	if err != nil && report.ID == 0 {
+		return workflowError(err)
+	}
+	return a.receipt(who, report, err)
+}

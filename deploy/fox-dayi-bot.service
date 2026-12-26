@@ -1,0 +1,37 @@
+[Unit]
+Description=Fox community bot (isolated test instance)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=fox-dayi
+Group=fox-dayi
+WorkingDirectory=/opt/fox-dayi-bot
+StateDirectory=fox-dayi-bot
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/fox-dayi-bot/fox.env
+ExecStart=/opt/fox-dayi-bot/fox-dayi-bot -config /etc/fox-dayi-bot/config.toml
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

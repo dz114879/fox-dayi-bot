@@ -1,111 +1,69 @@
-# --- Python ---
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
-ENV/
-env/
+# Local configuration, credentials and service data
 .env
 .env.*
-!.env.example
-.ruff_cache/
+*.env
+*.env.*
+*.pem
+*.key
+config.toml
+config.*.toml
+!config.example.toml
+/data/
+/runtime/
+/backup/
+/backups/
+/reviewed/
+good.json
+bad.json
+/banlist.json
+/db.json
+/api_table/
+/mention/
+/broadcast/
+/role_configure/
+/cogs/config/
+/app_save/
+/app_temp/
+/rag_data/
+/rag_prompt/
+/uploaded_prompt/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+/logs/
 
-# --- IDEs & Editors ---
+# Builds, profiles and release archives
+/fox-dayi-bot
+/ocr-bench
+/bin/
+/dist/
+*.test
+*.prof
+*.pprof
+/coverage.out
+*.tar.gz
+*.tgz
+*.zip
+
+# Local planning, deployment notes and developer tools
+/.scratch/
+/.agents/
+/.claude/
+/.codex/
+/skills-lock.json
+/docs/fox-dayi-vps.md
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
 .vscode/
 .idea/
 *.swp
 *.swo
 .DS_Store
 Thumbs.db
-
-# --- Project Specific Data (运行时生成的动态文件) ---
-# 统一路径管理后的数据目录
-data/**
-!data/.gitkeep
-!data/**/.gitkeep
-
-# 统一路径管理后的运行时目录
-runtime/**
-!runtime/.gitkeep
-!runtime/**/.gitkeep
-
-# 忽略所有临时文件目录
-temp/
-
-# 忽略 Tagger 的数据库存放位置
-tagger/*
-!tagger/put_tagger_db_here.txt
-
-# 忽略广播和统计相关的动态 JSON
-broadcast/broadcast_stats.json
-broadcast/broadcast_threads.json
-
-# 忽略 Mention 模块的运行时状态和日志
-mention/*
-!mention/.gitkeep
-!mention/settings_example.json
-!mention/threads_example.json
-!mention/usage_stats.json
-!mention/kb/.gitkeep
-
-# 忽略 API Table 的历史记录
-api_table/history.txt
-
-# --- Logs ---
-*.log
-logs/
-
-# --- Tools ---
-.limcode/
-.kilocode/
-
-# banlist
-banlist.json
-
-# db and old db
-db.json
-feedback.db
-help.txt
-migrate_db.py
-quick_punish.db
-users.db
-api_table/*
-!api_table/.gitkeep
-app_save/*
-!app_save/.gitkeep
-app_temp/*
-!app_temp/.gitkeep
-broadcast/*
-!broadcast/.gitkeep
-rag_data/*
-!rag_data/.gitkeep
-
-# test scripts
-test_api_response.py
-scripts/*
-test_assets/
-
-# LuaLS
-.luarc.json
-
-# legacy root-only template dirs
-uploaded_prompt/
-rag_prompt/*
-!rag_prompt/.gitkeep
-# docs
-
-/docs
-
-# exclude naoleiwiki-main workspace copy
-naoleiwiki-main/
-
-.claude/
-.codex/
-refactoring/
-developer/
-.pytest_cache/
-deprecated/
-!cogs/deprecated/
-!cogs/deprecated/*.py
-.drift-cache/

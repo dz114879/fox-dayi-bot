@@ -1,0 +1,43 @@
+# 仅用作格式示例。将本文件复制为 config.toml，替换下列示例 ID。
+# 只填 Discord 数字 ID，保留引号。路径相对于配置文件。
+owner_id = "100000000000000001"
+database = "data/fox-v2.sqlite"
+
+# 正式切换专用。开启后会退出名单外服务器、清空全局命令并覆盖授权服命令。
+# 请先核对全部 guilds 及应用归属。
+enforce_residency = false
+
+# 可选，通知模板目录相对于配置文件。示例内容用于本地演练。
+# templates = "templates"
+
+# 默认仅预览广播和处罚。服务仍会逐服注册命令，其他功能仍可发消息或写库。
+# 两项互相独立。请使用单独的应用和测试服务器验证。
+[workflows]
+broadcast = false
+moderation = false
+
+[ocr]
+enabled = false
+executable = "tesseract"
+queue = 3
+
+[wiki]
+base_url = "https://naoleiwiki.pages.dev"
+limit = 5
+
+[[guilds]]
+id = "100000000000000002"
+trusted_users = []
+trusted_roles = ["100000000000000003"]
+
+# 联动组留空时仅处理本服。启用 moderation 时，只要本服或同组有移除项，
+# 每个可触发处罚的服务器都须配置 log_channels 或明确委托给管理服。
+link_group = ""
+remove_roles = []
+log_channels = []
+# vote_channel = "100000000000000004"
+# 可选：将留证及删除投票委托给同一非空联动组内的另一服。本服不填日志及投票频道，
+# 管理服须配置 log_channels，可配置 vote_channel，不可再次委托。
+# management_guild_id = "100000000000000005"
+
+# 每增加一个服务器，单独添加一段 [[guilds]]。

@@ -1,0 +1,196 @@
+package discordapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"fox-dayi-bot/internal/community"
+	"github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
+)
+
+type inspect func(*http.Request) (*http.Response, error)
+
+func (f inspect) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func response(code int, text string) *http.Response {
+	return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(text))}
+}
+func mockWriter(t *testing.T, rt inspect) Writer {
+	api := rest.New(rest.NewClient("", rest.WithURL("https://local.invalid"), rest.WithHTTPClient(&http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}), rest.WithRateLimiterConfigOpts(rest.WithMaxRetries(0))))
+	t.Cleanup(func() { api.Close(t.Context()) })
+	return Writer{Reader{API: api}}
+}
+func TestMutationErrorIsNeverReplayed(t *testing.T) {
+	for _, code := range []int{0, 204, 403, 503} {
+		calls := 0
+		w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			audit, _ := url.QueryUnescape(r.Header.Get("X-Audit-Log-Reason"))
+			expected := "DELETE"
+			if calls == 2 {
+				expected = "PUT"
+			}
+			if r.Method != expected || r.URL.Path != "/guilds/1/members/44/roles/10" || !strings.Contains(audit, "case 23 action 24 attempt 2") {
+				t.Error(r.Method, r.URL.Path, audit)
+			}
+			if code == 0 {
+				return nil, errors.New("connection lost")
+			}
+			return response(code, `{"code":50013}`), nil
+		})
+		op := community.Change{ActionID: 24, CaseID: 23, Attempt: 2, Guild: 1, User: 44, Role: 10}
+		want := community.Unknown
+		if code == 204 {
+			want = community.Done
+		}
+		if code == 403 {
+			want = community.Failed
+		}
+		if got := w.ChangeRole(t.Context(), op); got != want || calls != 1 {
+			t.Fatal(code, got, calls)
+		}
+		op.Restore = true
+		if got := w.ChangeRole(t.Context(), op); got != want || calls != 2 {
+			t.Fatal(code, got, calls)
+		}
+	}
+}
+func TestForwardAndBallotPayloads(t *testing.T) {
+	src := community.Message{Guild: 1, Channel: 10, ID: 200, Author: 202}
+	count := 0
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		count++
+		if r.URL.Path != "/channels/70/messages" || r.Method != "POST" {
+			t.Errorf("unexpected destination %s", r.URL.Path)
+		}
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		var body struct {
+			Ref      *discord.MessageReference `json:"message_reference"`
+			Mentions *discord.AllowedMentions  `json:"allowed_mentions"`
+			Embeds   []discord.Embed           `json:"embeds"`
+		}
+		if err = json.Unmarshal(b, &body); err != nil {
+			t.Error(err)
+		}
+		if body.Mentions == nil || len(body.Mentions.Parse) != 0 {
+			t.Error("mentions enabled")
+		}
+		if count <= 2 {
+			if body.Ref == nil || body.Ref.Type != discord.MessageReferenceTypeForward || *body.Ref.MessageID != 200 || *body.Ref.ChannelID != 10 {
+				t.Error("missing forward source")
+			}
+			if count == 2 {
+				return response(200, `{"id":"9","channel_id":"70"}`), nil
+			}
+			return response(200, `{"id":"8","channel_id":"70","message_reference":{"type":1,"message_id":"200","channel_id":"10"},"message_snapshots":[{"message":{"content":"test"}}]}`), nil
+		}
+		if count == 3 && (!strings.Contains(string(b), VoteID(8, true)) || !strings.Contains(string(b), VoteID(8, false))) {
+			t.Error("buttons not bound")
+		}
+		if count == 4 && len(body.Embeds) != 1 {
+			t.Error("public embed count")
+		}
+		return response(200, fmt.Sprintf(`{"id":"%d","channel_id":"70"}`, count+10)), nil
+	})
+	d := community.Delivery{Guild: 1, Source: src, Channel: 70, Kind: "snapshot", CaseID: 8}
+	if r := w.Deliver(t.Context(), d); r.Outcome != community.Done || !r.Snapshot || r.ID != 8 {
+		t.Fatal(r)
+	}
+	if r := w.Deliver(t.Context(), d); r.Snapshot {
+		t.Fatal("link-only response accepted")
+	}
+	d.Kind = "vote"
+	d.Text = "示例"
+	if r := w.Deliver(t.Context(), d); r.Outcome != community.Done {
+		t.Fatal(r)
+	}
+	d.Kind = "public"
+	w.Deliver(t.Context(), d)
+	d.Kind = "delete_original"
+	d.Message = 9
+	if r := w.Deliver(t.Context(), d); r.Outcome != community.Failed || count != 4 {
+		t.Fatal("wrong deletion target")
+	}
+}
+
+func TestForwardToManagementGuild(t *testing.T) {
+	source := community.Message{Guild: 20, Channel: 21, ID: 22}
+	d := community.Delivery{Guild: 10, Channel: 11, Source: source, Kind: "snapshot"}
+	for _, tc := range []struct {
+		name          string
+		guild, origin ID
+		snapshot      bool
+	}{
+		{"cross-guild", 10, 20, true},
+		{"wrong origin", 10, 10, false},
+		{"wrong destination", 20, 20, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+				var body struct {
+					Ref discord.MessageReference `json:"message_reference"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				ref := body.Ref
+				if r.Method != "POST" || r.URL.Path != "/channels/11/messages" || ref.Type != discord.MessageReferenceTypeForward ||
+					ref.GuildID == nil || *ref.GuildID != 20 || ref.ChannelID == nil || *ref.ChannelID != 21 || ref.MessageID == nil || *ref.MessageID != 22 {
+					t.Fatal("forward lost its source or target", ref)
+				}
+				return response(200, fmt.Sprintf(`{"id":"12","guild_id":"%d","channel_id":"11","message_reference":{"type":1,"guild_id":"%d","channel_id":"21","message_id":"22"},"message_snapshots":[{"message":{"content":"test"}}]}`, tc.guild, tc.origin)), nil
+			})
+			if got := w.Deliver(t.Context(), d); got.Snapshot != tc.snapshot || (tc.snapshot && got.Outcome != community.Done) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestMemberPresenceAndRoles(t *testing.T) {
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/guilds/1/members/5":
+			return response(404, `{"code":10007}`), nil
+		case "/guilds/1/members/6":
+			return response(403, `{"code":50013}`), nil
+		case "/guilds/1/members/7":
+			return response(200, `{"user":{"id":"7","username":"test","bot":true},"roles":["11"]}`), nil
+		case "/guilds/1/roles":
+			return response(200, `[{"id":"1"},{"id":"11"}]`), nil
+		case "/guilds/2/roles":
+			return response(200, `[]`), nil
+		default:
+			t.Error(r.URL.Path)
+			return response(500, "{}"), nil
+		}
+	})
+	ctx := t.Context()
+	if m, err := w.Member(ctx, 1, 5); err != nil || m.Present {
+		t.Fatal(m, err)
+	}
+	if _, err := w.Member(ctx, 1, 6); !errors.Is(err, community.ErrUnavailable) {
+		t.Fatal("permission error treated as absence")
+	}
+	if m, err := w.Member(ctx, 1, 7); err != nil || !m.Present || !m.Bot || m.Name != "test" || len(m.Roles) != 1 {
+		t.Fatal(m, err)
+	}
+	if ok, err := w.RoleExists(ctx, 1, 11); !ok || err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := w.RoleExists(ctx, 1, 12); ok || err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RoleExists(ctx, 2, 12); err == nil {
+		t.Fatal("incomplete role list accepted")
+	}
+}

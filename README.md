@@ -1,69 +1,176 @@
-# Discord 答疑机器人
+# 青丘 · Fox Dayi Bot 2.0
 
-这是一个面向 Discord 服务器的多功能 AI 机器人，核心链路为：
-- `cogs/appdayi.py`：快速答疑（全量提示词直发模型）
-- `cogs/mention.py`：被 @ 后自动回复（全量提示词直发模型）
+青丘是用 Go 编写的 Discord 社区管理机器人。成员可以搜索 Wiki；答疑组可以核查消息中的 API 地址、安排广播、处理违规和查询处罚记录。服务使用本地 SQLite，图片识别按需调用 Tesseract。
 
-## ✨ 核心特性
+[命令与权限](docs/commands.md) · [部署、迁移与回退](docs/CUTOVER.md) · [隐私政策](PRIVACY.md) · [领域词表](GLOSSARY.md) · [架构决策](docs/adr/)
 
-- **快速答疑（支持图片）**：右键消息即可触发答疑，自动处理文本与图片输入。
-- **自动回复与线程管理**：支持按配置在指定线程/频道响应提及。
-- **总结功能**：支持多模板消息总结（判决/辩论/聊天/复盘/提问/自动）。
-- **模块化设计**：基于 `cogs` 拆分功能，便于维护和扩展。
+从 Python 1.0 升级时，请先阅读[只读迁移流程](docs/CUTOVER.md#10-只读迁移)。旧版代码可在 [Python 版最后的主线快照](https://github.com/dz114879/fox-dayi-bot/tree/aa901978fd6a4beef1eca827c8c7fa75059254fa) 中查阅。Go 服务不读取旧版 `.env` 或直接使用旧库。
 
----
+## 功能与权限
 
-## 🔧 安装与配置
+| 操作 | 权限 | 连接测试服后的实际行为 |
+| --- | --- | --- |
+| `/ping` | Owner | 私密概览、系统环境、运行时、业务统计与刷新。 |
+| `/问题搜索` | 已配置服务器中的成员 | 私下搜索 Wiki、翻页和关闭。Owner 或答疑组可公开当前页，限制提及。 |
+| `/说话`、`/撤回` | Owner | 实际发言、按链接回复、撤回 Fox 的消息。发言允许提及通知。 |
+| `/api速查表` | Owner 和本服答疑组 | 实际读写共享名单，逐项审计。Owner 可导出或导入，导入时可选保留旧记录、采用新记录或逐条处理冲突。 |
+| 右键「查成分」 | Owner 和本服答疑组 | 核查正文、代码和 Embed。启用本地 OCR 后可读前三张图片。 |
+| 右键「愉悦送走」「远距送走」「预约送走」 | Owner 和本服答疑组 | 默认预览。开启处罚后普通流程再次确认，远距提交即执行，预约先保存同一频道的卡片和快照。 |
+| `/快速处罚` | Owner 和本服答疑组 | 同服链接、全局历史、按编号查看详情、预约管理与撤销。部分恢复失败时保留进度，Owner 可按原始移除项确认例外。 |
+| `/处罚核实` | Owner | 查看待核实身份组、异常投递和留证残留。开启处罚后可逐项填写审计依据并确认。 |
+| `/定时广播` | Owner 和本服答疑组 | 定点单次、循环首发选择、立即发送、频道多选、手填频道或子区 ID、编辑、暂停、恢复、取消、删除、逐轮投递、撤回和白名单。 |
 
-1. **克隆仓库**
-   ```bash
-   git clone https://github.com/your-repo/your-bot.git
-   cd your-bot
-   ```
+**写入范围**　默认服务会逐服注册命令，启用 Wiki 搜索、代发与撤回、API 速查表等功能。广播和处罚默认是私密预览。使用单独的 Discord 应用、数据库与测试服，按下面的步骤分开启用。要在完全离线环境运行，使用 `-demo` 或 `-check`。
 
-2. **安装依赖**
-   ```bash
-   pip install -r requirements.txt
-   ```
+**驻留开关独立生效**　`enforce_residency = false` 为默认值。改为 `true` 后会真实清空应用全局命令、覆盖已授权服务器命令并退出名单外服务器。验证期间保留默认值。
 
-3. **创建配置文件**
-   - 将 `.env.example` 复制为 `.env`
-   - 填写 `DISCORD_BOT_TOKEN`、`OPENAI_API_KEY`、`OPENAI_API_BASE_URL`、`OPENAI_MODEL` 等必要项
+## 1. 准备程序
 
-4. **准备提示词文件**
-   - `data/prompt/ALL.txt`：`appdayi` 与 `mention` 等答疑链路使用的主提示词
-   - `data/summary_prompt/*.txt`：`summary` 功能使用的模板提示词
+在 Linux 上安装 Go 1.26 或更高版本，从仓库根目录执行。首次下载依赖需要联网。若已取得并核验 Linux x86-64 程序包，可在解包目录直接运行最后两条命令。
 
-5. **运行机器人**
-   ```bash
-   python bot.py
-   ```
-
----
-
-## 📁 项目结构概览
-
-```text
-.
-├── cogs/                   # 主要功能模块
-│   ├── appdayi.py          # 快速答疑
-│   ├── mention.py          # 提及自动回复
-│   ├── summary.py          # 消息总结
-│   └── ...
-├── data/                   # 持久化数据（数据库、JSON 状态、业务配置）
-│   ├── db/                 # SQLite 数据库
-│   ├── api_table/          # URL 黑白名单与提示词
-│   ├── mention/            # mention 模块持久化数据
-│   ├── prompt/             # 答疑主提示词目录（ALL.txt 等）
-│   ├── summary_prompt/     # summary 专用提示词目录
-│   ├── xiaozuowen/         # 快速处罚模板目录
-│   └── config/             # 运行期 JSON 配置
-├── runtime/                # 运行时生成、可重建的数据
-│   ├── temp/               # 临时文件
-│   ├── save/               # 提示词归档
-│   ├── logs/               # 运行日志
-│   └── rag_data/           # RAG 向量数据
-├── deprecated/             # 已废弃但保留参考价值的脚本/资料
-├── bot.py                  # 机器人主入口
-└── requirements.txt        # Python 依赖
+```bash
+go mod download
+go mod verify
+bash tools/build.sh
+./fox-dayi-bot -version
+./fox-dayi-bot -demo
 ```
+
+`-demo` 使用模拟 Discord、可控时钟和临时 SQLite，无需凭据或正式配置。确认业务对账与故障复核均为 6/6。要运行完整离线检查，执行 `bash tools/acceptance.sh`，依赖和验收范围见[切换清单](docs/CUTOVER.md#核对程序与源码)。
+
+程序版本为 `2.0-integration.3`，当前数据库结构为 **4**。构建脚本记录 UTC 时间、构建输入 SHA-256 和可用的 Git 提交号。输入有本地改动时提交号带 `dirty`。可用 `-version` 或 `/ping` 的「运行时」页核对来源；不同构建可能共用版号。
+
+## 2. 配置与离线检查
+
+**已有 Go 库时先演练升级。** 用下面的命令检查一份独立备份。工具只把临时副本交给新版程序，完成两轮逐行核对后删除副本。需要 Linux、Python 3.10+ 和 SQLite 3.37+。详见[升级步骤](docs/CUTOVER.md#升级现有-go-测试库)。
+
+```bash
+python3 tools/check_upgrade.py --bot ./fox-dayi-bot --db backup/fox-v2.sqlite
+```
+
+首次使用时复制示例，保留已有本地配置。
+
+```bash
+cp -n config.example.toml config.toml
+```
+
+- `owner_id` 填唯一 Owner 的 Discord 用户 ID。每段 `[[guilds]]` 的 `id` 填一个测试服务器 ID。所有 ID 用引号包住。
+- `trusted_users` 是本服直接授权的用户列表，`trusted_roles` 是本服答疑组身份组列表，命中其一即可。示例 ID 均为占位值，请全部替换或清空可选列表。Discord 管理员身份由服务器管理，Bot 另行按本配置授权。
+- `database` 的相对路径从配置文件所在目录计算。默认新建 `data/fox-v2.sqlite`。首次打开结构 1、2 或 3 的 Go 数据库时，程序会在事务内升级至结构 4，`-check` 同样会执行升级。先停止原服务并保留一致备份。Linux 使用文件锁阻止同一数据库被两个新版写入进程同时打开，检查已运行的服务可用 `/ping`。1.0 数据走独立迁移工具。配置修改在重启后生效。
+- Wiki 沿用旧版站点 `https://naoleiwiki.pages.dev`，可改为提供同样 `/api/search` 接口的 HTTPS 站点。默认 5 条，范围 1～50，超时 15 秒。搜索会将关键词和搜索选项交给配置的 Wiki。
+
+```bash
+./fox-dayi-bot -config config.toml -check
+```
+
+看到「离线检查通过」后，再执行一次可核对数据库重开。此命令会创建目录和新库，校验配置和表结构后退出，跳过 Discord 与 Wiki。示例 ID 也能通过格式检查，实际权限需在测试服确认。
+
+### 分开启用两种任务
+
+示例配置已有此段。旧配置可以添加在所有根字段之后、`[ocr]` 或其他表头之前。修改后重启生效。
+
+```toml
+[workflows]
+broadcast = false
+moderation = false
+```
+
+| 配置 | 影响 |
+| --- | --- |
+| 两项均为 `false` | 广播、处罚写操作停在预览，既有任务列表和历史仍可查询。 |
+| `broadcast = true` | 启动定时广播，允许实际编辑、白名单变更和发送。停机错过的单次任务结束。循环跳过已错过的轮次，按原周期继续。 |
+| `moderation = true` | 启动普通、远距、联动、预约、核实与撤销。按配置实际修改身份组、留证、投递通知和发起删除投票。两名不同授权成员同意时会删除原消息。 |
+| 两项均为 `true` | 共用调度器，按各自规则恢复。查看 `/ping` 的业务统计核对实际开关。 |
+
+启用处罚时，程序会继续处理从未尝试发送的待办，包括已有库中的私信、公告和投票。程序会复核原目标，配置已移除的频道保留失败明细。请求已发出且结果未知时转入核对。试运行建议使用空白测试库。
+
+### 可选功能
+
+- `link_group` 相同且非空的服务器可联动。`remove_roles` 填本服候选身份组。启用处罚时，本服或同组任一服有移除项，每个触发服都须有留证目标。默认用本服的 `log_channels`（频道或子区）和可选 `vote_channel`；仅加入联动组不会共享日志或投票。
+- 集中管理时，在 B 服的 `[[guilds]]` 中填写 `management_guild_id = "主服 A 的数字 ID"`，不填 B 的日志和投票频道。A 必须已配置、与 B 同一非空联动组且不再委托。A 的 `log_channels` 填两个主服子区，`vote_channel` 填第二个子区。让两个子区的成员都能查看来自 B 的证据前，须先核准访问范围。
+- B 服发起仍按 B 服权限核对。管理卡、原生快照、撤销日志和投票发到 A，公告留在 B。仅 A 服的答疑组和 Owner 可在原面板投票，一票否决，两名不同成员同意后仅删除 B 服原文。委托不授予 A 服答疑组在 B 服发起或撤销处罚的权限。变更委托前先处理待办、预约和投票；旧记录保留原管理服，旧面板不会跟随新配置转移。
+- 配置 `templates = "templates"` 后，程序在启动时读取外置模板。默认使用嵌入的演练示例。四份私信模板需保留 `Target`、`Actor`、`Reason`、`Time`、`Impact` 字段。公开说明可选。
+- `[ocr]` 默认关闭。启用前安装 `tesseract` 和 `eng` 语言数据，先用 `tesseract --list-langs` 核对。可执行路径在启动时检查，实际识别需用样本复核。排队数可取 0～12，默认 3。
+- `FOX_ALERT_WEBHOOK` 可选，填私有 Discord Webhook 的标准 HTTPS 地址。缺省时使用标准流。只通过环境传入，服务文件与 TOML 保持无密钥。
+- 需要保留私密预览草稿时设置 `FOX_PREVIEW_DRAFTS=1`。草稿与正式任务分开保存，开启实际广播后仍需另行创建发送任务。
+- 名单导入接受 UTF-8 JSON 数组，单批上限 2 MiB、5,000 行。每个对象有 `host`、`verdict`、`name`，以及可选的 `note`。结论取 `good` 或 `bad`。可以先导出一份作为格式样例。相同记录合并。与库内规则冲突时，可全部保留旧结论、全部使用新结论或逐条选择，再统一确认。采用新记录会同时替换名称、说明。文件内部冲突和格式错误需要先修正文件。
+
+```json
+[
+  {"host":"example.org","verdict":"bad","name":"示例父域名","note":"测试用"},
+  {"host":"api.example.org","verdict":"good","name":"示例接口","note":""}
+]
+```
+
+## 3. 在隔离测试服启动
+
+用测试应用将 Bot 安装到指定测试服务器，授权 Bot 与应用命令。测试频道准备查看频道、读取消息历史、发送消息权限，子区另需发送子区消息权限。Gateway 仅订阅 `GUILDS`，使用消息右键附带的目标消息，日常聊天和全量成员缓存均关闭。
+
+右键和链接处罚在表单提交时均复核操作者与 Fox 对源频道的可见性和读取历史权限，普通处罚在最终确认时再次复核。语音频道还需连接权限，私有子区还需已加入或有管理子区权限。任一方权限不足或无法核实即拒绝，Owner 也不例外。预约到期复核创建者的本服授权和联动范围，使用创建时保存的证据，不重新读取原消息。
+
+凭据由环境变量 `DISCORD_BOT_TOKEN` 提供。可由服务管理器注入，也可在 Bash 中用下面的命令启动。输入时终端隐藏内容，凭据仅在此子 Shell 内提供给测试程序。请保留项目对 `.env`、`config.toml` 和数据库文件的忽略规则。
+
+```bash
+(
+  read -r -s -p 'Discord Bot Token > ' DISCORD_BOT_TOKEN
+  printf '\n'
+  export DISCORD_BOT_TOKEN
+  ./fox-dayi-bot -config config.toml -check-permissions || exit 1
+  exec ./fox-dayi-bot -config config.toml
+)
+```
+
+`-check-permissions` 需要联网和凭据。它只读取各服的 Bot 成员、身份组层级及配置频道（含私有子区）的权限，检查完即退出。检查期间跳过数据库、Gateway、命令同步、告警 Webhook 和全部业务写入。正式启动时，先核对已加入授权服引用的身份组和频道，全部通过后才恢复任务、清理驻留和同步命令。无效引用或暂时无法核实会阻止启动。未加入的配置服通常仅告警；已加入的触发服依赖的管理服缺席时，启动检查失败。每服在自己的命令就绪后才接收交互并执行持久化任务。原消息权限、身份组实际变更和原生转发需要用隔离测试数据验证。
+
+等待日志「本服命令已就绪」，在对应服务器运行 `/ping`。按 Ctrl+C 或发送 SIGTERM 后，程序先停止接单和任务领取，给予在途任务 12 秒完成。若超时，取消请求并为写回另留最多 5 秒，记录异常后退出。
+
+### 异常定位
+
+- `/处罚核实 异常` 按最新记录显示待发、结果未知、失败、投票和预约残留。每批 15 条，使用「早于」继续查询。
+- `/快速处罚 详情` 填处罚记录编号。答疑组查看全局分服结果及身份组明细。Owner 另见投递状态、证据链接、投票与核实审计。留证、通知失败和实际身份组结果分开记录。
+- `/处罚核实 待核实` 列出结果未知的身份组操作。按操作编号和尝试次数核对 Discord 审计，在「确认」子命令中填写**操作编号**、结果和依据。若恢复已重试，旧确认会被拒绝，请核对新尝试。所有疑项解决后解除该目标占用。
+- `/定时广播 创建` 与面板「新增」共用表单。输入未来的北京时间（如 `2027-01-02 09:30`）只发一次，输入正整数分钟则按间隔循环，默认立即首发，也可选「先等一个周期」。默认目标为当前频道或子区的 ID。另选频道时，原样保留的默认 ID 自动让位给下拉选择。手动修改的 ID 和所选频道合并去重。
+- 活动任务可「立即发送」一次，不改变原计划。投递中移出答疑组任务的任一白名单目标，整条暂停，未开始的目标跳过，已发请求保留实际结果。重新授权后需手动恢复。「取消广播」结束计划并保留查询入口；确认「删除」会移出面板，已发消息不撤回。
+- `/定时广播 投递` 填广播编号，查看最近 10 轮的逐频道结果。可用「早于」传入轮次编号继续查看。广播和处罚查询都私下回复。
+- `/ping` 的「业务统计」展示待发数量、今日和近 7 天命令及异常数量。日期按北京时间划分，统计表只保存日期、类别和计数。
+
+## 4. 测试服验收清单
+
+以下项目供真实测试服验证。自动化测试使用本地模拟 Gateway、模拟 HTTP 响应与临时 SQLite。
+
+- [ ] **权限**　同一账号仅在 A 服获答疑组身份。A 服可查成分，B 服仅能查 Wiki。退组后用之前的公开或删除按钮，检查私密拒绝提示。另用 Owner 运行 `/ping`。
+- [ ] **Wiki**　分别搜索有结果、空结果和多页的词。普通成员冷却 30 秒，答疑组 10 秒，Owner 免冷却。答疑组公开当前页，检查公开消息和私密面板。10 分钟后或重启后重新打开页面。
+- [ ] **名单**　添加 `example.com` 为违规、`api.example.com` 为合规。在另一服查询 `https://sub.api.example.com:8443/v1`，预期合规并命中 `api.example.com`。查询 `another-example.com` 预期未知。IP 仅精确匹配。规则以主机为单位，忽略路径及端口。
+- [ ] **删除保护**　打开删除确认，请另一人修改同一条规则，再确认旧面板。应提示记录变更。取消删除后核对统计。修改命令会替换名称及说明，说明留空会清空原说明。
+- [ ] **右键核查**　在消息中粘贴 `BASE_URL=https://api.example.com/v1?sample=demo` 和 `www.example.com`。用右键核查，预期两个主机分别显示合规、违规。检查报告省去路径和参数，同一条消息有 30 秒冷却。分别测试 OCR 开关。开启后放入四张图片和一份纯文本附件，核对前三张图片的来源、失败提示及实际处理范围。
+- [ ] **代发与撤回**　在测试频道发送文字、跨已授权服回复测试消息、撤回 Fox 自己的消息。测试删除他人消息请求被拒绝。选择已删除的原消息测试链接失败，确认目标频道没有新增普通消息。
+- [ ] **重启**　核对规则和统计仍在，旧的临时确认按钮已过期。核对本服 8 条斜杠命令和 4 个右键菜单，保留驻留开关的默认值。
+
+## 开发说明
+
+| 目录 | 用途 |
+| --- | --- |
+| `cmd/fox-dayi-bot` | 启动校验、Gateway、注册命令和关闭流程 |
+| `internal/config` | TOML 解析与当前服身份判断 |
+| `internal/catalog` | 主机规范化、文本提取、查询、批量操作及审计 |
+| `internal/fox` | 交互、面板、代发与撤回、速查表和查成分 |
+| `internal/wiki`、`internal/view` | Wiki 请求、栏目排序、分页及 Discord 长度处理 |
+| `internal/storage` | 版本化 SQLite 结构、升级与只读核对 |
+| `internal/jobs`、`internal/schedule` | 启动恢复、共用计时器、并发任务 |
+| `internal/broadcast`、`internal/moderation` | 广播、处罚、核实、预约、撤销与投票 |
+| `internal/community`、`internal/discordapi` | Discord 访问检查、投递记录和 REST 请求构造 |
+| `internal/attachment`、`internal/ocr` | 有界附件读取与本地识别 |
+| `internal/ops`、`internal/sim`、`internal/rehearsal` | 状态面板、运维告警、模拟平台与离线演练 |
+| `tools`、`templates`、`deploy` | 迁移、评测、验收、外置文案和服务示例 |
+
+模块缓存就绪后可设置 `GOPROXY=off` 检查离线构建。完整验收包含 `go vet`、常规 Go 测试、临时构建与模拟故障演练。另用以下命令验证长周期调度和竞态，竞态测试需要启用 CGO 和 C 编译器：
+
+```bash
+bash tools/acceptance.sh
+FOX_LONG_TEST=1 go test -count=1 -shuffle=on -timeout=180s ./...
+go test -race -shuffle=on -count=3 -timeout=180s ./...
+```
+
+管理预览和临时面板按发起人、服务器、频道绑定，限 128 个，10 分钟过期。两类冷却各限 4096 条。重启释放临时面板和冷却，保留 SQLite 名单和审计。上线前另需验证 Discord 实服兼容性、目标主机日常进程内存和生产数据迁移。
+
+协议参考见 Discord 的[命令注册](https://docs.discord.com/developers/interactions/application-commands)、[交互回应](https://docs.discord.com/developers/interactions/receiving-and-responding)和[消息与回复引用](https://docs.discord.com/developers/resources/message)。
