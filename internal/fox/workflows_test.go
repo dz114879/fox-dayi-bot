@@ -435,6 +435,9 @@ func TestCancelNewBookingProtected(t *testing.T) {
 func TestIndependentWorkflowSwitches(t *testing.T) {
 	for _, m := range []config.Workflows{{}, {Broadcast: true}, {Moderation: true}, {Broadcast: true, Moderation: true}} {
 		h := setup(t)
+		if err := sim.SeedNotices(t.Context(), h.app.store.DB()); err != nil {
+			t.Fatal(err)
+		}
 		h.app.cfg.Workflows = m
 		g := h.app.cfg.Guilds[10]
 		g.Remove = []community.ID{17}

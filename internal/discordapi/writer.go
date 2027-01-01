@@ -97,19 +97,26 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return fail
 		}
 		msg.MessageReference = &discord.MessageReference{Type: discord.MessageReferenceTypeForward, GuildID: &s.Guild, ChannelID: &s.Channel, MessageID: &s.ID, FailIfNotExists: true}
-	case d.Kind == "appointment":
+	case d.Kind == "appointment" || d.Kind == "public":
 		s := d.Source
 		if ch != s.Channel || d.Guild != s.Guild || s.ID == 0 {
 			return fail
 		}
 		msg.MessageReference = &discord.MessageReference{GuildID: &s.Guild, ChannelID: &s.Channel, MessageID: &s.ID, FailIfNotExists: true}
-		msg.Embeds = []discord.Embed{{Title: d.Title, Description: d.Text, Footer: &discord.EmbedFooter{Text: d.Footer}}}
+		if d.Kind == "public" {
+			if d.Text == "" || view.Units(d.Text) > 2000 {
+				return fail
+			}
+			msg.Content = d.Text
+		} else {
+			msg.Embeds = []discord.Embed{{Title: d.Title, Description: d.Text, Footer: &discord.EmbedFooter{Text: d.Footer}}}
+		}
 	case d.Kind == "broadcast":
 		if view.Units(d.Text) > 2000 || d.Text == "" {
 			return fail
 		}
 		msg.Content = d.Text
-	case d.Kind == "dm" || strings.HasPrefix(d.Kind, "receipt_"):
+	case d.Kind == "dm" || strings.HasPrefix(d.Kind, "dm_") || strings.HasPrefix(d.Kind, "receipt_"):
 		if d.User == 0 || d.Text == "" || view.Units(d.Text) > 4096 {
 			return fail
 		}
@@ -118,7 +125,14 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return fail
 		}
 		ch = dm.ID()
-		msg.Embeds = []discord.Embed{{Description: d.Text}}
+		if strings.HasPrefix(d.Kind, "receipt_") {
+			msg.Embeds = []discord.Embed{{Description: d.Text}}
+		} else {
+			if view.Units(d.Text) > 2000 {
+				return fail
+			}
+			msg.Content = d.Text
+		}
 	case d.Kind == "vote":
 		if d.CaseID <= 0 {
 			return fail
@@ -144,7 +158,7 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return community.Receipt{Outcome: community.Unknown}
 		}
 		return community.Receipt{Outcome: community.Done, ID: m.ID}
-	case d.Kind == "card" || d.Kind == "public" || strings.HasPrefix(d.Kind, "reverse_"):
+	case d.Kind == "card" || strings.HasPrefix(d.Kind, "reverse_"):
 		if d.Text == "" || view.Units(d.Text) > 4096 {
 			return fail
 		}
@@ -156,6 +170,12 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 		return fail
 	}
 	m, err := w.API.CreateMessage(ch, msg, rest.WithCtx(ctx))
+	// Only an authoritative unknown-message rejection permits a non-reply fallback.
+	var rejected *rest.Error
+	if d.Kind == "public" && errors.As(err, &rejected) && rejected.Response != nil && rejected.Response.StatusCode == 404 && rejected.Code == rest.JSONErrorCodeUnknownMessage {
+		msg.MessageReference = nil
+		m, err = w.API.CreateMessage(ch, msg, rest.WithCtx(ctx))
+	}
 	if err != nil {
 		return community.Receipt{Outcome: outcome(err)}
 	}

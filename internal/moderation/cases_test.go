@@ -161,7 +161,7 @@ func TestAuthorizationReasonsAndResults(t *testing.T) {
 	check(t, slices.Equal(f.d.Members[sim.Pair{Guild: 1, User: 44}].Roles, []ID{80}), "unrelated role")
 	check(t, len(f.sent("snapshot")) == 2 && len(f.sent("public")) == 1 && len(f.sent("vote")) == 1 && len(f.sent("dm")) == 1, f.d.Sent)
 	body := f.sent("dm")[0].Text
-	check(t, strings.Contains(body, "1 / 11") && !strings.Contains(body, "6 / 61") && strings.Contains(body, "自定义原因") && strings.Contains(body, "申诉"), body)
+	check(t, strings.Contains(body, "<@&11>") && !strings.Contains(body, "<@&61>") && strings.Contains(body, "自定义原因") && strings.Contains(body, "申诉"), body)
 	check(t, f.count("SELECT count(*) FROM target_locks") == 0 && f.alerts.Load() > 0, "delivery failures must not freeze")
 	_, err := f.Start(f.ctx, r)
 	check(t, errors.Is(err, ErrDuplicate), err)
@@ -352,4 +352,24 @@ func TestWeightedSettlementAndBookingNotification(t *testing.T) {
 	v, err := f.Revoke(f.ctx, trusted, 44, nil)
 	must(t, err)
 	check(t, v.Count == 3 && v.Serial == 4 && len(f.sent("appointment")) == 1, v)
+}
+
+func TestLongDirectStopsAtUncertainPart(t *testing.T) {
+	for _, outcome := range []community.Outcome{community.Failed, community.Unknown} {
+		f := setup(t)
+		body := strings.Repeat("文💡", 1300)
+		_, err := f.DB.Exec(`UPDATE notice_settings SET document=json_set(document,'$.Essays[0].Body',?)`, body)
+		must(t, err)
+		f.d.OnSend = func(d community.Delivery) community.Receipt {
+			if d.Kind == "dm_0002" {
+				return community.Receipt{Outcome: outcome}
+			}
+			return good(d)
+		}
+		v := f.start(req("long", 44))
+		check(t, len(v.Notice.Parts) > 2 && len(f.sent("dm")) == 1 && len(f.sent("dm_0002")) == 1 && len(f.sent("dm_0003")) == 0 && len(f.sent("public")) == 1 && v.Effective, v.DMProgress())
+		f.restart()
+		must(t, f.ResumePending(f.ctx))
+		check(t, len(f.sent("dm")) == 1 && len(f.sent("dm_0002")) == 1 && len(f.sent("dm_0003")) == 0, "replayed")
+	}
 }

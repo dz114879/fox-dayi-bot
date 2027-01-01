@@ -17,15 +17,16 @@ func stamp(ms int64) string {
 }
 func (r Report) Description() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "记录 #%d · %s · %s\n目标 %s (%d) · 执行者 %s (%d)\n%s · %s\n%s\n原始序号 %d · 当前有效 %d 次", r.ID, r.Mode, PhaseText(r.Phase), r.Source.Name, r.Source.Author, r.ActorName, r.Actor, r.Reason, stamp(r.CreatedMS), r.Source.Link(), r.Serial, r.Count)
+	mode := map[Mode]string{Normal: "普通", Remote: "远距", Appointment: "预约"}[r.Mode]
+	fmt.Fprintf(&b, "记录 #%d · %s · %s\n目标 <@%d> · 执行者 <@%d>\n原因：%s\n小作文：%s · 计作 %d 次 · 当前有效 %d 次\n创建 <t:%d:F>\n%s", r.ID, mode, PhaseText(r.Phase), r.Source.Author, r.Actor, r.Reason, r.Notice.Name, r.Weight, r.Count, r.CreatedMS/1000, r.Source.Link())
 	if r.DueMS != 0 {
-		fmt.Fprintf(&b, "\n预约执行 %s", stamp(r.DueMS))
+		fmt.Fprintf(&b, "\n预约执行 <t:%d:F>", r.DueMS/1000)
 	}
 	if r.Revoker != 0 {
 		fmt.Fprintf(&b, "\n撤销操作人 %d", r.Revoker)
 	}
 	for _, g := range r.Results {
-		fmt.Fprintf(&b, "\n服务器 %d · %s · %s", g.Guild, g.Op, g.Summary)
+		fmt.Fprintf(&b, "\n%s · %s · %s", r.GuildLabel(g.Guild), map[string]string{"remove": "移除", "restore": "恢复"}[g.Op], r.ResultLabel(g))
 	}
 	return b.String()
 }
@@ -42,7 +43,7 @@ func PhaseText(phase string) string {
 // management channels and internal diagnostics remain restricted to the owner.
 func (r Report) receiptText() string {
 	var b strings.Builder
-	b.WriteString(r.Description())
+	b.WriteString(r.Description() + "\n" + r.DMProgress())
 	for _, item := range r.Deliveries {
 		if item.Outcome != community.Failed && item.Outcome != community.Unknown {
 			continue
@@ -91,7 +92,7 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 	if _, ok := e.Config.Guilds[d.Guild]; !ok {
 		return d, "原服务器已移出授权范围", nil
 	}
-	if k == "dm" || k == "public" || k == "vote" {
+	if dmPart(k) > 0 || k == "public" || k == "vote" {
 		if r.Phase != "active" || !r.Effective {
 			return d, "处罚状态已变化", storage.ErrChanged
 		}
@@ -104,12 +105,28 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 		d.Channel, d.Title, d.Footer = to, "预约答题处罚通知", fmt.Sprintf("预约编号：#%d", r.ID)
 		d.Text = fmt.Sprintf("<@%d> 因 %s 被 <@%d> 要求重新答题。\n处罚将在 <t:%d:F> 执行。", r.Source.Author, strings.Join(strings.Fields(r.Reason), " "), r.Actor, r.DueMS/1000)
 		return d, "", nil
-	case k == "dm":
+	case dmPart(k) > 0:
 		if to != r.Source.Author {
 			return d, "目标成员已变化", nil
 		}
 		d.User = to
-		d.Text = r.Notice.Body + "\n\n" + r.Notice.Verify + "\n\n" + r.Notice.Appeal
+		part := dmPart(k)
+		if part > len(r.Notice.Parts) {
+			return d, "缺少已受理的私信内容", nil
+		}
+		if part > 1 {
+			prior, err := e.journal().Record(ctx, scope(r.ID), dmKind(part-1), to)
+			if err != nil {
+				return d, "", err
+			}
+			if prior.Outcome == community.Queued {
+				return d, "", community.ErrUnavailable
+			}
+			if prior.Outcome != community.Done {
+				return d, "前段未确认，已停止后续私信", storage.ErrChanged
+			}
+		}
+		d.Text = r.Notice.Parts[part-1]
 		return d, "", nil
 	case strings.HasPrefix(k, "receipt_"):
 		// Earlier deliveries in this batch have now written their outcomes.
@@ -210,7 +227,10 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 	default:
 		return d, "未识别的投递类型", nil
 	}
-	d.Text, d.Title = r.Description(), "管理记录"
+	d.Text, d.Title = r.Description(), fmt.Sprintf("答题处罚 · #%d", r.ID)
+	if r.Mode == Appointment && (r.Phase == "preparing" || r.Phase == "waiting") {
+		d.Title = fmt.Sprintf("预约送走 · #%d", r.ID)
+	}
 	snap, err := e.journal().Record(ctx, scope(r.ID), "snapshot", to)
 	if err != nil && err != sql.ErrNoRows {
 		return d, "", err
@@ -221,4 +241,17 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 		d.Text += "\n原生快照未确认"
 	}
 	return d, "", nil
+}
+
+func (r Report) ResultLabel(g GuildResult) string {
+	var details []string
+	for _, a := range r.Actions {
+		if a.Guild == g.Guild && a.Op == g.Op {
+			details = append(details, r.RoleLabel(a.Role)+" "+strings.TrimPrefix(summary([]Action{a}), a.Role.String()+" "))
+		}
+	}
+	if len(details) > 0 {
+		return strings.Join(details, "，")
+	}
+	return g.Summary
 }

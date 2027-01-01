@@ -68,7 +68,7 @@ func (e *Engine) queueResult(ctx context.Context, tx *sql.Tx, c Case, op string,
 	if c.Phase != "active" || !c.Effective {
 		return nil
 	}
-	if err := e.queue(ctx, tx, c.ID, "dm", c.Source.Author); err != nil {
+	if err := e.queueDM(ctx, tx, c); err != nil {
 		return err
 	}
 	if err := e.queue(ctx, tx, c.ID, "public", c.Source.Channel); err != nil {

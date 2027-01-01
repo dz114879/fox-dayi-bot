@@ -76,8 +76,11 @@ func (a *App) receipt(who caller, r moderation.Report, problem error) reply {
 	for _, g := range r.Results {
 		blocks = append(blocks, view.Block{Body: fmt.Sprintf("服务器 %d · %s · %s", g.Guild, g.Op, view.Text(g.Summary, 600))})
 	}
+	if line := r.DMProgress(); line != "" {
+		blocks = append(blocks, view.Block{Body: line})
+	}
 	for _, d := range r.Deliveries {
-		if d.Outcome != community.Done && d.Outcome != community.Skipped {
+		if d.Outcome != community.Skipped && (d.Outcome != community.Done || d.Kind == "snapshot" || d.Kind == "card" || d.Kind == "public" || d.Kind == "appointment") {
 			blocks = append(blocks, view.Block{Body: deliveryLine(r.Case, d, false)})
 		}
 	}

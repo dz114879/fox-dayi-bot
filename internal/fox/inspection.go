@@ -30,6 +30,9 @@ func outcomeText(state community.Outcome) string {
 }
 
 func kindText(kind string) string {
+	if strings.HasPrefix(kind, "dm_") {
+		return "成员私信 · 第 " + strings.TrimLeft(kind[3:], "0") + " 段"
+	}
 	names := map[string]string{
 		"appointment": "预约公告", "snapshot": "原生快照", "card": "管理卡片", "dm": "成员私信", "public": "原频道公告", "vote": "投票面板", "edit_vote": "投票结果更新",
 		"clear_card": "清理卡片", "clear_snapshot": "清理快照", "delete_original": "删除原消息"}
@@ -60,6 +63,9 @@ func deliveryLine(c moderation.Case, d community.Result, links bool) string {
 	label := kindText(d.Kind) + " · " + outcomeText(d.Outcome)
 	if d.Detail != "" {
 		label += " · " + view.Text(d.Detail, 160)
+	}
+	if strings.HasPrefix(d.Kind, "dm_") {
+		return label
 	}
 	switch d.Kind {
 	case "dm":

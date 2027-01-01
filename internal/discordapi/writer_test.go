@@ -97,7 +97,7 @@ func TestForwardAndBallotPayloads(t *testing.T) {
 			t.Error("buttons not bound")
 		}
 		if count == 4 && len(body.Embeds) != 1 {
-			t.Error("public embed count")
+			t.Error("management embed count")
 		}
 		return response(200, fmt.Sprintf(`{"id":"%d","channel_id":"70"}`, count+10)), nil
 	})
@@ -113,7 +113,7 @@ func TestForwardAndBallotPayloads(t *testing.T) {
 	if r := w.Deliver(t.Context(), d); r.Outcome != community.Done {
 		t.Fatal(r)
 	}
-	d.Kind = "public"
+	d.Kind = "card"
 	w.Deliver(t.Context(), d)
 	d.Kind = "delete_original"
 	d.Message = 9
@@ -208,5 +208,29 @@ func TestBookingReply(t *testing.T) {
 	})
 	if r := w.Deliver(t.Context(), community.Delivery{Kind: "appointment", Guild: 1, Channel: 10, Source: community.Message{ID: 200, Channel: 10, Guild: 1}, Text: "@everyone", Footer: "预约编号：#8"}); r.Outcome != community.Done {
 		t.Fatal(r)
+	}
+}
+
+func TestSilentAnnouncementFallback(t *testing.T) {
+	for _, code := range []int{200, 404, 502} {
+		count := 0
+		w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+			count++
+			var m discord.MessageCreate
+			if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+				t.Fatal(err)
+			}
+			if r.URL.Path != "/channels/10/messages" || m.Content != "@everyone" || len(m.Embeds) != 0 || (m.MessageReference != nil) != (count == 1) || m.AllowedMentions == nil || m.AllowedMentions.RepliedUser || len(m.AllowedMentions.Parse) != 0 {
+				t.Fatal(m)
+			}
+			if count == 1 && code != 200 {
+				return response(code, `{"code":10008,"message":"Unknown Message"}`), nil
+			}
+			return response(200, `{"id":"9","channel_id":"10"}`), nil
+		})
+		result := w.Deliver(t.Context(), community.Delivery{Kind: "public", Guild: 1, Channel: 10, Source: community.Message{ID: 200, Channel: 10, Guild: 1}, Text: "@everyone"})
+		if (count == 2) != (code == 404) || (result.Outcome == community.Done) != (code != 502) {
+			t.Fatal(code, count, result)
+		}
 	}
 }

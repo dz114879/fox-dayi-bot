@@ -113,7 +113,7 @@ func (e *Engine) RevokeIfLatest(ctx context.Context, p Principal, user ID, expec
 		// Fence a concurrent notification worker that already read the old
 		// report. Only unclaimed success messages can be superseded.
 		if _, err = tx.ExecContext(ctx, `UPDATE deliveries SET state='skipped',updated_ms=?,detail='已开始撤销'
-		 WHERE scope=? AND kind IN ('dm','public','vote') AND state='queued'`, now, scope(c.ID)); err != nil {
+		 WHERE scope=? AND (kind IN ('dm','public','vote') OR kind GLOB 'dm_*') AND state='queued'`, now, scope(c.ID)); err != nil {
 			return err
 		}
 		return audit(ctx, tx, c, p.User, "reverse", nil, c.Phase, "reversing", "按最近有效记录撤销", now)

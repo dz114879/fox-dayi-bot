@@ -78,11 +78,11 @@ func TestReviewCardRace(t *testing.T) {
 			check(t, r.Phase == "active" && r.Count == 1 && len(f.d.Changes) == 2, r)
 			check(t, len(f.sent("dm")) == 1 && len(f.sent("public")) == 1 && len(f.sent("vote")) == 1, f.d.Sent)
 			cards, edits := f.sent("card"), f.sent("edit_card_active")
-			check(t, len(f.sent("snapshot")) == 2 && len(cards) == 2 && cards[1].Channel == 72 && strings.Contains(cards[1].Text, "61 已完成"), cards)
+			check(t, len(f.sent("snapshot")) == 2 && len(cards) == 2 && cards[1].Channel == 72 && strings.Contains(cards[1].Text, "<@&61> 已完成"), cards)
 			if scenario == "unknown" {
 				check(t, len(edits) == 0, edits)
 			} else {
-				check(t, len(edits) == 1 && edits[0].Channel == 71 && edits[0].Message == good(cards[0]).ID && strings.Contains(edits[0].Text, "61 已完成") && !strings.Contains(edits[0].Text, "待核实"), edits)
+				check(t, len(edits) == 1 && edits[0].Channel == 71 && edits[0].Message == good(cards[0]).ID && strings.Contains(edits[0].Text, "<@&61> 已完成") && !strings.Contains(edits[0].Text, "待核实"), edits)
 			}
 		})
 	}
@@ -123,7 +123,7 @@ func TestAppointmentReceiptAfterDeliveries(t *testing.T) {
 			receipts := f.sent("receipt_active")
 			check(t, len(receipts) == 1 && receipts[0].User == trusted.User, receipts)
 			text := receipts[0].Text
-			for _, want := range []string{"11 已完成", "61 已完成", "成员私信 · 失败", "公告 · 结果未知", "更新卡片", "频道 71 · 失败", "频道 72 · 失败", "投票面板"} {
+			for _, want := range []string{"<@&11> 已完成", "<@&61> 已完成", "成员私信 · 失败", "公告 · 结果未知", "更新卡片", "频道 71 · 失败", "频道 72 · 失败", "投票面板"} {
 				check(t, strings.Contains(text, want), want, text)
 			}
 			check(t, !strings.Contains(text, "/channels/1/71/") && !strings.Contains(text, "/channels/1/72/"), text)

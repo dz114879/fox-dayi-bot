@@ -162,3 +162,18 @@ func permissions(g discord.RestGuild, m discord.Member, overwrites discord.Permi
 	}
 	return p, nil
 }
+
+// Labels is optional display metadata. Never use names to decide a role write.
+func (r Reader) Labels(ctx context.Context, id ID) map[ID]string {
+	g, err := r.API.GetGuild(id, false, rest.WithCtx(ctx))
+	if err != nil || g == nil || g.ID != id {
+		return nil
+	}
+	names := map[ID]string{id: g.Name}
+	for _, role := range g.Roles {
+		if role.ID != id {
+			names[role.ID] = role.Name
+		}
+	}
+	return names
+}

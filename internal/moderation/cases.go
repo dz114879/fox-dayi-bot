@@ -79,7 +79,7 @@ type Request struct {
 	Delay             string
 }
 type Case struct {
-	Notice                              templates.Snapshot
+	Notice                              caseNotice
 	Weight                              int
 	ID                                  int64
 	Source                              community.Message
@@ -172,7 +172,7 @@ func (e *Engine) prepare(ctx context.Context, r Request) (Case, error) {
 		return c, storage.ErrChanged
 	}
 	now := e.Now()
-	c = Case{Weight: r.Weight, Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: choice.Reason, Notice: choice, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
+	c = Case{Weight: r.Weight, Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: choice.Reason, Notice: caseNotice{Snapshot: choice}, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
 	c.ManagementGuild, _ = e.Config.Management(s.Guild)
 	if c.ManagementGuild == 0 {
 		return Case{}, community.ErrDenied

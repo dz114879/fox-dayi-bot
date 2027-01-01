@@ -54,3 +54,17 @@ func TestPublicBudget(t *testing.T) {
 		t.Fatal("public budget")
 	}
 }
+
+func TestLosslessSplit(t *testing.T) {
+	for _, s := range []string{strings.Repeat("💡", 1000), strings.Repeat("字", 1999) + "💡", strings.Repeat("a\n\n字\n", 810), strings.Repeat("你", 4000)} {
+		parts := Split(s, 2000)
+		if strings.Join(parts, "") != s || view.Units(s) == 2000 && len(parts) != 1 {
+			t.Fatal(len(parts))
+		}
+		for _, p := range parts {
+			if view.Units(p) > 2000 || strings.Contains(p, "�") {
+				t.Fatal(view.Units(p))
+			}
+		}
+	}
+}

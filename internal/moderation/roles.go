@@ -3,6 +3,7 @@ package moderation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,6 +28,7 @@ func (e *Engine) plan(ctx context.Context, c Case, scopes []community.Scope) err
 		status string
 		held   []ID
 	}
+	c.Notice.Labels = map[ID]string{}
 	groups := make([]group, 0, len(scopes))
 	for _, s := range scopes {
 		g := group{guild: s.Guild}
@@ -49,9 +51,25 @@ func (e *Engine) plan(ctx context.Context, c Case, scopes []community.Scope) err
 				g.status = "待执行"
 			}
 		}
+		if reader, ok := e.Platform.(interface {
+			Labels(context.Context, ID) map[ID]string
+		}); ok {
+			names := reader.Labels(ctx, s.Guild)
+			c.Notice.Labels[s.Guild] = names[s.Guild]
+			for _, id := range g.held {
+				c.Notice.Labels[id] = names[id]
+			}
+		}
 		groups = append(groups, g)
 	}
 	return storage.Write(ctx, e.DB, func(tx *sql.Tx) error {
+		raw, err := json.Marshal(c.Notice)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE cases SET notice=? WHERE id=?", string(raw), c.ID); err != nil {
+			return err
+		}
 		for _, g := range groups {
 			if err := guildResult(ctx, tx, c.ID, "remove", g.guild, g.status); err != nil {
 				return err

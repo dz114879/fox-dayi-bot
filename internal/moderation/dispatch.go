@@ -18,13 +18,14 @@ func priority(k string) int {
 	if strings.HasPrefix(k, "receipt_") {
 		return 6
 	}
+	if dmPart(k) > 0 {
+		return 3
+	}
 	switch k {
 	case "snapshot":
 		return 0
 	case "card":
 		return 1
-	case "dm":
-		return 3
 	case "public":
 		return 4
 	case "vote":

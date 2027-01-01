@@ -25,6 +25,7 @@ import (
 	"fox-dayi-bot/internal/catalog"
 	"fox-dayi-bot/internal/config"
 	"fox-dayi-bot/internal/fox"
+	"fox-dayi-bot/internal/sim"
 )
 
 const testConfig = `owner_id = "1"
@@ -344,6 +345,9 @@ func TestDeferredGuildWork(t *testing.T) {
 	}
 	s := newService(cfg)
 	defer s.cancel()
+	if err := sim.SeedNotices(ctx, db.DB()); err != nil {
+		t.Fatal(err)
+	}
 	s.app = fox.New(cfg, db, nil, 99, nil)
 	s.recoverTasks = sync.OnceValue(s.recoverWorkflows)
 	list := []discord.UnavailableGuild{{ID: 10, Unavailable: true}, {ID: 11, Unavailable: true}}
@@ -407,6 +411,9 @@ func TestDeadlinesDuringRegistration(t *testing.T) {
 	defer db.Close()
 	s := newService(cfg)
 	defer s.cancel()
+	if err := sim.SeedNotices(ctx, db.DB()); err != nil {
+		t.Fatal(err)
+	}
 	s.app = fox.New(cfg, db, nil, 99, nil)
 	if err := s.recoverWorkflows(); err != nil {
 		t.Fatal(err)
