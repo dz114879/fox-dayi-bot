@@ -322,3 +322,33 @@ func TestLatestMissingBasis(t *testing.T) {
 	_, err = f.Detail(f.ctx, owner, 12345)
 	check(t, errors.Is(err, sql.ErrNoRows), err)
 }
+
+func TestWeightedSettlementAndBookingNotification(t *testing.T) {
+	f := setup(t)
+	for i := range 3 {
+		f.target(44)
+		f.start(req(fmt.Sprint(i), 44))
+	}
+	f.target(44)
+	f.d.OnSend = func(d community.Delivery) community.Receipt {
+		if d.Kind == "appointment" {
+			return community.Receipt{Outcome: community.Unknown}
+		}
+		return good(d)
+	}
+	a := appt("five", 44)
+	a.Weight = 2
+	b := f.start(a)
+	check(t, b.Phase == "waiting" && b.Count == 3, b)
+	f.restart()
+	f.now = f.now.Add(2 * time.Minute)
+	work, err := f.Claim(f.ctx, f.now)
+	must(t, err)
+	must(t, work(f.ctx))
+	r, err := f.Detail(f.ctx, trusted, b.ID)
+	must(t, err)
+	check(t, r.Count == 5 && r.Serial == 4 && r.Weight == 2 && len(f.sent("dm")) == 4 && len(f.sent("public")) == 4 && len(f.d.Changes) == 8, r)
+	v, err := f.Revoke(f.ctx, trusted, 44, nil)
+	must(t, err)
+	check(t, v.Count == 3 && v.Serial == 4 && len(f.sent("appointment")) == 1, v)
+}

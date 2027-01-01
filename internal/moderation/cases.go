@@ -67,6 +67,7 @@ func (e *Engine) journal() community.Journal {
 }
 
 type Request struct {
+	Weight            int
 	Nonce             string // ID of the original interaction, stable through confirmation
 	Actor             Principal
 	Source            community.Message
@@ -76,6 +77,7 @@ type Request struct {
 	Delay             string
 }
 type Case struct {
+	Weight                              int
 	ID                                  int64
 	Source                              community.Message
 	ManagementGuild                     ID
@@ -161,12 +163,18 @@ func (e *Engine) prepare(r Request) (Case, error) {
 	if s.Bot || s.Author == 0 || s.Channel == 0 || s.ID == 0 || strings.TrimSpace(r.Nonce) == "" || len(r.Nonce) > 128 {
 		return c, community.ErrInvalid
 	}
+	if r.Weight == 0 {
+		r.Weight = 1
+	}
+	if r.Weight != 1 && r.Weight != 2 {
+		return c, community.ErrInvalid
+	}
 	reason, err := Reason(r.ReasonKey, r.Custom)
 	if err != nil {
 		return c, err
 	}
 	now := e.Now()
-	c = Case{Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: reason, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
+	c = Case{Weight: r.Weight, Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: reason, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
 	c.ManagementGuild, _ = e.Config.Management(s.Guild)
 	if c.ManagementGuild == 0 {
 		return Case{}, community.ErrDenied
@@ -213,8 +221,8 @@ func (e *Engine) Start(ctx context.Context, r Request) (Report, error) {
 	}
 	s := c.Source
 	err = storage.Write(ctx, e.DB, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO cases(user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,created_ms,due_ms,updated_ms,request_id,management_guild)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`, s.Author.String(), s.Name, c.Actor.String(), c.ActorName, s.Guild.String(), s.Channel.String(), s.ID.String(), string(c.Mode), c.Reason, c.ReasonKey, string(scopes), c.Phase, c.CreatedMS, c.DueMS, c.CreatedMS, r.Nonce, c.ManagementGuild.String())
+		res, err := tx.ExecContext(ctx, `INSERT INTO cases(user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,created_ms,due_ms,updated_ms,request_id,management_guild,weight)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`, s.Author.String(), s.Name, c.Actor.String(), c.ActorName, s.Guild.String(), s.Channel.String(), s.ID.String(), string(c.Mode), c.Reason, c.ReasonKey, string(scopes), c.Phase, c.CreatedMS, c.DueMS, c.CreatedMS, r.Nonce, c.ManagementGuild.String(), c.Weight)
 		if err != nil {
 			return err
 		}
@@ -253,7 +261,7 @@ func (e *Engine) Start(ctx context.Context, r Request) (Report, error) {
 	return report, errors.Join(err, readErr)
 }
 
-const columns = `id,user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,effective,serial,created_ms,due_ms,updated_ms,source,reversal,revoker,coalesce(management_guild,guild),
+const columns = `weight,id,user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,effective,serial,created_ms,due_ms,updated_ms,source,reversal,revoker,coalesce(management_guild,guild),
  CASE WHEN mode='legacy' AND json_valid(legacy) THEN coalesce(json_extract(legacy,'$.original_message_link'),'') ELSE '' END`
 const actionColumns = `id,case_id,op,guild,role_id,state,detail,changed_ms,attempt`
 
@@ -266,7 +274,7 @@ type scanner interface{ Scan(...any) error }
 func scanCase(s scanner) (Case, error) {
 	var c Case
 	var scopes string
-	err := s.Scan(&c.ID, &c.Source.Author, &c.Source.Name, &c.Actor, &c.ActorName, &c.Source.Guild, &c.Source.Channel, &c.Source.ID, &c.Mode, &c.Reason, &c.ReasonKey, &scopes, &c.Phase, &c.Effective, &c.Serial, &c.CreatedMS, &c.DueMS, &c.UpdatedMS, &c.Origin, &c.Reversal, &c.Revoker, &c.ManagementGuild, &c.LegacyMessageLink)
+	err := s.Scan(&c.Weight, &c.ID, &c.Source.Author, &c.Source.Name, &c.Actor, &c.ActorName, &c.Source.Guild, &c.Source.Channel, &c.Source.ID, &c.Mode, &c.Reason, &c.ReasonKey, &scopes, &c.Phase, &c.Effective, &c.Serial, &c.CreatedMS, &c.DueMS, &c.UpdatedMS, &c.Origin, &c.Reversal, &c.Revoker, &c.ManagementGuild, &c.LegacyMessageLink)
 	if err == nil {
 		err = json.Unmarshal([]byte(scopes), &c.Scopes)
 	}
@@ -316,7 +324,7 @@ func (e *Engine) report(ctx context.Context, id int64) (Report, error) {
 	if r.Actions, err = actions(ctx, e.DB, "case_id=?", id); err != nil {
 		return r, err
 	}
-	if err = e.DB.QueryRowContext(ctx, "SELECT count(*) FROM cases WHERE user_id=? AND effective=1", c.Source.Author.String()).Scan(&r.Count); err != nil {
+	if err = e.DB.QueryRowContext(ctx, "SELECT coalesce(sum(weight),0) FROM cases WHERE user_id=? AND effective=1", c.Source.Author.String()).Scan(&r.Count); err != nil {
 		return r, err
 	}
 	rows, err := e.DB.QueryContext(ctx, "SELECT guild,op,summary FROM case_results WHERE case_id=? ORDER BY op,guild", id)
@@ -361,8 +369,8 @@ func (e *Engine) Detail(ctx context.Context, p Principal, id int64) (Report, err
 }
 
 type HistoryPage struct {
-	Cases            []Case
-	Total, Effective int
+	Cases                    []Case
+	Total, Effective, Active int
 }
 
 func (e *Engine) History(ctx context.Context, p Principal, u ID, offset, limit int) (HistoryPage, error) {
@@ -373,7 +381,7 @@ func (e *Engine) History(ctx context.Context, p Principal, u ID, offset, limit i
 	if u == 0 || offset < 0 || limit < 1 || limit > 100 {
 		return page, community.ErrInvalid
 	}
-	if err := e.DB.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(effective),0) FROM cases WHERE user_id=?", u.String()).Scan(&page.Total, &page.Effective); err != nil {
+	if err := e.DB.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(weight*effective),0),coalesce(sum(effective),0) FROM cases WHERE user_id=?", u.String()).Scan(&page.Total, &page.Effective, &page.Active); err != nil {
 		return page, err
 	}
 	var err error

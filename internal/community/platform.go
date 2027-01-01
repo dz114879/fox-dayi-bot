@@ -194,7 +194,7 @@ type Delivery struct {
 	// Guild identifies the destination; Source.Guild is the original message's guild.
 	Guild, Channel, Message, User ID
 	Source                        Message
-	Title, Text                   string
+	Title, Text, Footer           string
 }
 
 type Sender interface {

@@ -148,8 +148,8 @@ func gatewayScenario(t *testing.T, scheduled, invalid bool) {
 				t.Error(err)
 				return
 			}
-			if cb.Data.Flags&64 == 0 || cb.Type != 4 {
-				t.Error("callback must be private")
+			if cb.Data.Flags&64 != 0 || cb.Type != 4 {
+				t.Error("ping must be public")
 			}
 			replies <- cb.Data.Content
 			w.WriteHeader(http.StatusNoContent)
@@ -268,7 +268,7 @@ func gatewayScenario(t *testing.T, scheduled, invalid bool) {
 	interaction(6, "10", "1")
 	select {
 	case r := <-replies:
-		if !strings.Contains(r, "Gateway") || !strings.Contains(r, "Ready") {
+		if !strings.Contains(r, "Pong!") || strings.Contains(r, "Ready") {
 			t.Fatal(r)
 		}
 	case <-ctx.Done():

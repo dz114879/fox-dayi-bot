@@ -97,6 +97,13 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return fail
 		}
 		msg.MessageReference = &discord.MessageReference{Type: discord.MessageReferenceTypeForward, GuildID: &s.Guild, ChannelID: &s.Channel, MessageID: &s.ID, FailIfNotExists: true}
+	case d.Kind == "appointment":
+		s := d.Source
+		if ch != s.Channel || d.Guild != s.Guild || s.ID == 0 {
+			return fail
+		}
+		msg.MessageReference = &discord.MessageReference{GuildID: &s.Guild, ChannelID: &s.Channel, MessageID: &s.ID, FailIfNotExists: true}
+		msg.Embeds = []discord.Embed{{Title: d.Title, Description: d.Text, Footer: &discord.EmbedFooter{Text: d.Footer}}}
 	case d.Kind == "broadcast":
 		if view.Units(d.Text) > 2000 || d.Text == "" {
 			return fail

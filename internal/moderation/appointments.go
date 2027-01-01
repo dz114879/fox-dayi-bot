@@ -13,6 +13,21 @@ import (
 	"fox-dayi-bot/internal/storage"
 )
 
+// Occupied is advisory. Start and Revoke still arbitrate in their write transactions.
+func (e *Engine) Occupied(ctx context.Context, p Principal, user ID) (Case, error) {
+	if p.Tier(e.Config) < config.Trusted {
+		return Case{}, community.ErrDenied
+	}
+	c, err := scanCase(e.DB.QueryRowContext(ctx, "SELECT "+columns+" FROM cases WHERE id=(SELECT case_id FROM target_locks WHERE user_id=?)", user.String()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Case{}, nil
+	}
+	return c, err
+}
+func (c Case) CanCancel(p Principal, cfg *config.Config) bool {
+	tier := p.Tier(cfg)
+	return c.Phase == "waiting" && (tier == config.Owner || tier == config.Trusted && c.Actor == p.User && c.Source.Guild == p.Guild)
+}
 func (e *Engine) book(ctx context.Context, c Case) error {
 	if err := e.flush(ctx, c.ID); err != nil {
 		return err
@@ -42,7 +57,7 @@ func (e *Engine) book(ctx context.Context, c Case) error {
 		if phase != "waiting" {
 			return release(ctx, tx, c)
 		}
-		return nil
+		return e.queue(ctx, tx, c.ID, "appointment", c.Source.Channel)
 	})
 	if err != nil {
 		return err
@@ -96,7 +111,7 @@ func (e *Engine) cancel(ctx context.Context, p Principal, id int64, expected []i
 			if err != nil {
 				return err
 			}
-			if tier != config.Owner && (c.Actor != p.User || c.Source.Guild != p.Guild) {
+			if c.Phase == "waiting" && !c.CanCancel(p, e.Config) {
 				return community.ErrDenied
 			}
 			if c.Phase != "waiting" {

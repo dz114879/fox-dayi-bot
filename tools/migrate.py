@@ -327,6 +327,7 @@ def migrate(a):
         if (
             sorted(verified["Cases"], key=lambda r: r["ID"]) != expected
             or verified["Counts"] != dict(counts)
+            or verified["Active"] != dict(counts)
             or plan["Total"] != len(first) + len(last)
             or verified["Good"] + verified["Bad"] != plan["Unique"]
         ):

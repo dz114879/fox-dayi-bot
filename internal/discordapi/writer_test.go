@@ -194,3 +194,19 @@ func TestMemberPresenceAndRoles(t *testing.T) {
 		t.Fatal("incomplete role list accepted")
 	}
 }
+
+func TestBookingReply(t *testing.T) {
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		var m discord.MessageCreate
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		if r.URL.Path != "/channels/10/messages" || m.MessageReference == nil || *m.MessageReference.MessageID != 200 || m.AllowedMentions == nil || m.AllowedMentions.RepliedUser || len(m.AllowedMentions.Parse) != 0 || len(m.Components) != 0 || len(m.Embeds) != 1 || m.Embeds[0].Footer.Text != "预约编号：#8" {
+			t.Fatal(m)
+		}
+		return response(200, `{"id":"9","channel_id":"10"}`), nil
+	})
+	if r := w.Deliver(t.Context(), community.Delivery{Kind: "appointment", Guild: 1, Channel: 10, Source: community.Message{ID: 200, Channel: 10, Guild: 1}, Text: "@everyone", Footer: "预约编号：#8"}); r.Outcome != community.Done {
+		t.Fatal(r)
+	}
+}

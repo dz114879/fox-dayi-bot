@@ -39,7 +39,7 @@ func TestPenaltyModalWireAndRejectedSubmissions(t *testing.T) {
 		if err := json.Unmarshal([]byte(h.formJSON), &modal); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"reason", "custom"}
+		want := []string{"reason", "custom", "weight"}
 		if name == "预约送走" {
 			want = append(want, "delay")
 		}

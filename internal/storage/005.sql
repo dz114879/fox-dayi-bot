@@ -1,0 +1,2 @@
+ALTER TABLE cases ADD COLUMN weight INTEGER NOT NULL DEFAULT 1 CHECK(weight IN (1,2));
+PRAGMA user_version=5;

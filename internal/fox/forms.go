@@ -3,11 +3,13 @@ package fox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/rest"
 
 	"fox-dayi-bot/internal/broadcast"
 	"fox-dayi-bot/internal/community"
@@ -74,6 +76,23 @@ func (a *App) messageForm(ctx context.Context, e *events.InteractionCreate, who 
 		return private(ctx, e, "请选择社区成员发送的消息。")
 	}
 	r := moderation.Request{Mode: mode, Nonce: e.ID().String(), Source: discordapi.Source(m, who.guild)}
+	p := community.Principal{Guild: who.guild, User: who.user, Roles: e.Member().RoleIDs}
+	c, err := a.jobs.mod.Occupied(ctx, p, r.Source.Author)
+	if err != nil {
+		return private(ctx, e, workflowError(err).text)
+	}
+	if c.ID != 0 {
+		// A modal cannot follow a deferred response. Only the conflict path needs REST before disclosure.
+		if err := respond(ctx, e, discord.InteractionResponseTypeDeferredCreateMessage, discord.MessageCreate{Flags: discord.MessageFlagEphemeral}); err != nil {
+			return err
+		}
+		result := plain("请核对源频道读取权限。")
+		if community.CheckSourceAccess(ctx, a.cfg, a.jobs.source, p, a.botID, who.guild, who.channel) == nil {
+			result = a.conflict(who, p, c)
+		}
+		_, err = a.api.UpdateInteractionResponse(a.botID, e.Token(), discord.MessageUpdate{Content: &result.text, Components: &result.rows, AllowedMentions: quiet}, rest.WithCtx(ctx))
+		return err
+	}
 	return a.penaltyForm(ctx, e, who, draft{kind: "punish", request: r})
 }
 func (a *App) linkForm(ctx context.Context, e *events.InteractionCreate, who caller, d discord.SlashCommandInteractionData) error {
@@ -116,7 +135,8 @@ func (a *App) penaltyForm(ctx context.Context, e *events.InteractionCreate, who 
 	name := map[moderation.Mode]string{moderation.Normal: "愉悦送走", moderation.Remote: "远距送走", moderation.Appointment: "预约送走"}[d.request.Mode]
 	m := discord.NewModalCreate("", name+" · "+a.jobs.label("punish")).
 		AddLabel("处理原因", modalMenu{reasons}).
-		AddLabel("自定义原因（选择自定义时填写）", discord.NewParagraphTextInput("custom").WithRequired(false).WithMaxLength(500))
+		AddLabel("自定义原因（选择自定义时填写）", discord.NewParagraphTextInput("custom").WithRequired(false).WithMaxLength(500)).
+		AddLabel("计作", modalMenu{discord.NewStringSelectMenu("weight", "选择计次", discord.NewStringSelectMenuOption("1 次", "1").WithDefault(true), discord.NewStringSelectMenuOption("2 次", "2")).WithRequired(true).WithMinValues(1).WithMaxValues(1)})
 	if d.request.Mode == moderation.Appointment {
 		m = m.AddLabel("延迟时间", discord.NewShortTextInput("delay").WithRequired(true).WithPlaceholder("1m～120m，或 1h、2h").WithMaxLength(4))
 	}
@@ -191,6 +211,11 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 	if len(choices) != 1 {
 		return plain("请选择一个处理原因。")
 	}
+	weight := data.StringValues("weight")
+	if len(weight) != 1 || weight[0] != "1" && weight[0] != "2" {
+		return plain("请选择计作 1 次或 2 次。")
+	}
+	d.request.Weight = int(weight[0][0] - '0')
 	d.request.ReasonKey = choices[0]
 	d.request.Custom = data.Text("custom")
 	d.request.Actor = p
@@ -206,6 +231,11 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 	if !a.verifyMessage(ctx, p, &d) {
 		return plain("请确认消息作者为社区成员，且你和 Fox 都能读取源频道及历史消息。语音频道还需连接权限，私有子区需已加入或有管理子区权限。")
 	}
+	if c, err := a.jobs.mod.Occupied(ctx, p, d.request.Source.Author); err != nil {
+		return workflowError(err)
+	} else if c.ID != 0 {
+		return a.conflict(who, p, c)
+	}
 	if d.request.Mode == moderation.Normal {
 		return a.ask(who, d, a.plan(d.request))
 	}
@@ -214,7 +244,7 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 func (a *App) plan(r moderation.Request) string {
 	reason, _ := moderation.Reason(r.ReasonKey, r.Custom)
 	var text strings.Builder
-	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n来源 · <%s>", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Source.Link())
+	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n计作 · %d 次\n来源 · %s", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Weight, r.Source.Link())
 	if r.Delay != "" {
 		fmt.Fprintf(&text, "\n预约延迟 · %s", r.Delay)
 	}
@@ -233,8 +263,42 @@ func (a *App) perform(ctx context.Context, who caller, p community.Principal, d 
 		return a.jobs.stop(a.plan(r))
 	}
 	report, err := a.jobs.mod.Start(ctx, r)
+	if errors.Is(err, moderation.ErrLocked) {
+		if c, err := a.jobs.mod.Occupied(ctx, p, r.Source.Author); err == nil && c.ID != 0 {
+			return a.conflict(who, p, c)
+		}
+	}
 	if err != nil && report.ID == 0 {
 		return workflowError(err)
 	}
-	return a.receipt(who, report, err)
+	return a.withCancel(who, p, report.Case, a.receipt(who, report, err))
+}
+
+func (a *App) withCancel(who caller, p community.Principal, c moderation.Case, r reply) reply {
+	if !c.CanCancel(p, a.cfg) {
+		return r
+	}
+	id := a.panels.add(who, panel{kind: cancelPanel, draft: &draft{kind: "cancel", id: c.ID}}, a.now())
+	if id != "" {
+		r.rows = append(r.rows, discord.NewActionRow(discord.NewDangerButton("取消预约", buttonID(id, "cancelOne", 0))))
+	} else {
+		r.text += "\n" + busy
+	}
+	return r
+}
+func (a *App) conflict(who caller, p community.Principal, c moderation.Case) reply {
+	if c.Phase != "waiting" {
+		return plain("现在不能预约或直接执行答题处罚。当前状态：" + moderation.PhaseText(c.Phase) + "。")
+	}
+	return a.withCancel(who, p, c, plain(fmt.Sprintf("现在不能预约或直接执行答题处罚。原因：该用户已被预约送走。\n\n预约编号：**#%d**；由 <@%d> 预约；预计执行时间：<t:%d:F>（<t:%d:R>）", c.ID, c.Actor, c.DueMS/1000, c.DueMS/1000)))
+}
+func (a *App) cancelOne(ctx context.Context, who caller, p community.Principal, id int64) reply {
+	r, err := a.jobs.mod.Detail(ctx, p, id)
+	if err != nil {
+		return workflowError(err)
+	}
+	if !r.CanCancel(p, a.cfg) {
+		return plain("找不到可取消的预约。")
+	}
+	return a.ask(who, draft{kind: "cancel", id: id}, fmt.Sprintf("取消预约 #%d · <@%d> · 预约人 <@%d> · <t:%d:F>，并清理管理卡片和快照。", id, r.Source.Author, r.Actor, r.DueMS/1000))
 }

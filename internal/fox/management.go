@@ -62,7 +62,7 @@ func caseLine(c moderation.Case) string {
 	if c.DueMS > 0 {
 		text += "\n预约时间 " + dayTime(c.DueMS)
 	}
-	return text + "\n" + originalMessage(c) + "\n原因 " + reason
+	return text + fmt.Sprintf("\n计作 · %d 次\n", c.Weight) + originalMessage(c) + "\n原因 " + reason
 }
 func (a *App) receipt(who caller, r moderation.Report, problem error) reply {
 	blocks := []view.Block{{Body: caseLine(r.Case)}}
@@ -178,16 +178,18 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 			blocks = append(blocks, view.Block{Body: caseLine(c)})
 		}
 		return a.privatePages(who, "待执行预约 · 北京时间", blocks)
-	case "取消预约", "取消我的预约":
+	case "取消预约":
+		if !valid {
+			return plain("请填写有效预约编号。")
+		}
+		return a.cancelOne(ctx, who, p, n)
+	case "取消我的预约":
 		list, err := m.Appointments(ctx, p)
 		if err != nil {
 			return workflowError(err)
 		}
 		var selection []int64
 		for _, c := range list {
-			if op == "取消预约" && valid && c.ID == n {
-				return a.ask(who, draft{kind: "cancel", id: n}, caseLine(c))
-			}
 			if c.Actor == p.User {
 				selection = append(selection, c.ID)
 			}
@@ -205,12 +207,17 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 		if op == "例外撤销" && who.tier != config.Owner {
 			return plain(denied)
 		}
+		if c, err := m.Occupied(ctx, p, user); err != nil {
+			return workflowError(err)
+		} else if c.ID != 0 {
+			return a.conflict(who, p, c)
+		}
 		r, err := m.Latest(ctx, p, user)
 		if err != nil {
 			return workflowError(err)
 		}
 		item := draft{kind: "revoke", id: r.ID, user: user}
-		text := caseLine(r.Case) + "\n本次实际移除明细"
+		text := caseLine(r.Case) + fmt.Sprintf("\n完整撤销将减少 %d 次\n本次实际移除明细", r.Weight)
 		count := 0
 		for _, a := range r.Actions {
 			if a.Op == "remove" && a.State == "done" {
@@ -281,6 +288,8 @@ func (a *App) workflowButton(ctx context.Context, who caller, p community.Princi
 		return plain(expired)
 	}
 	switch act.operation {
+	case "cancelOne":
+		return a.cancelOne(ctx, who, p, d.id)
 	case "history":
 		return a.history(ctx, who, p, d.user, act.page)
 	case "confirm":

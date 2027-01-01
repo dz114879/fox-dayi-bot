@@ -79,7 +79,7 @@ func TestDelegatedAppointmentAndReversal(t *testing.T) {
 	for _, d := range f.d.Sent {
 		check(t, d.Source.Guild == 6, d)
 		switch d.Kind {
-		case "receipt_active", "dm", "public":
+		case "receipt_active", "dm", "public", "appointment":
 			check(t, d.Guild == 6, d)
 		default:
 			check(t, d.Guild == 1 && (d.Channel == 71 || d.Channel == 72), d)

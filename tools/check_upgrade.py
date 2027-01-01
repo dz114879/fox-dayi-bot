@@ -16,14 +16,14 @@ import tempfile
 
 
 APP_ID = 0x464F5832
-CURRENT = 4
-SUPPORTED = "Go 结构 1、2、3 或 4"
+CURRENT = 5
+SUPPORTED = "Go 结构 1～5"
 V1 = {"hosts", "host_audit"}
 V2 = V1 | {"broadcast_allow", "broadcasts", "broadcast_runs", "cases", "target_locks",
            "case_results", "role_actions", "case_audit", "evidence", "votes", "ballots",
            "deliveries", "sqlite_sequence"}
 V3 = V2 | {"daily_operations"}
-TABLES = {1: V1, 2: V2, 3: V3, 4: V3}
+TABLES = {1: V1, 2: V2, 3: V3, 4: V3, 5: V3}
 DRAFTS = "preview_broadcast_drafts"
 
 
@@ -77,7 +77,10 @@ def schema(db):
         raise Problem("数据库的表与版本记录不一致，请先检查备份。")
     if version >= 4:
         fields = [r[1:] for r in db.execute("PRAGMA table_xinfo(cases)")]
-        if fields[-1:] != [("management_guild", "TEXT", 0, None, 0, 0)]:
+        expected = [("management_guild", "TEXT", 0, None, 0, 0)]
+        if version >= 5:
+            expected.append(("weight", "INTEGER", 1, "1", 0, 0))
+        if fields[-len(expected):] != expected:
             raise Problem("处罚记录的管理服务器字段与版本记录不一致。")
     if db.execute("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') LIMIT 1").fetchone():
         raise Problem("该备份含自定义触发器或视图，请先人工复核。")
@@ -113,6 +116,9 @@ def compare(before, after, version, drafts):
         elif version < 4 and table == "cases":
             expected.append(("management_guild", "TEXT", 0))
             suffix = (None,)
+        if version < 5 and table == "cases":
+            expected.append(("weight", "INTEGER", 0))
+            suffix += (1,)
         if columns(after, table) != expected:
             raise Problem(f"{table} 的字段出现计划外变化。")
         order = [str(i) for i, col in enumerate(original, 1) if col[2]]
@@ -134,8 +140,9 @@ def report(db):
     def count(table, where="1"):
         return db.execute(f"SELECT count(*) FROM {table} WHERE {where}").fetchone()[0]
 
+    total = db.execute("SELECT coalesce(sum(weight),0) FROM cases WHERE effective=1").fetchone()[0]
     return [
-        f"名单 {count('hosts')} 条，名单审计 {count('host_audit')} 条，处罚记录 {count('cases')} 条，有效 {count('cases', 'effective=1')} 条。",
+        f"名单 {count('hosts')} 条，名单审计 {count('host_audit')} 条，处罚记录 {count('cases')} 条，有效 {count('cases', 'effective=1')} 条，计 {total} 次。",
         "活动广播 %d 条，等待预约 %d 条，待决投票 %d 条，目标占用 %d 条。" % (
             count("broadcasts", "status='active'"), count("cases", "phase='waiting'"),
             count("votes", "state='pending'"), count("target_locks")),

@@ -68,6 +68,18 @@ func (h *harness) openBroadcast(who actorInfo) wire {
 	return r
 }
 func form(id string, fields ...object) object {
+	for _, field := range fields {
+		if field["custom_id"] == "reason" {
+			fields = append(fields, pick("weight", "1"))
+			break
+		}
+	}
+	return rawForm(id, fields...)
+}
+func pick(id string, values ...string) object {
+	return object{"type": 3, "custom_id": id, "values": values}
+}
+func rawForm(id string, fields ...object) object {
 	var components []object
 	for _, f := range fields {
 		components = append(components, object{"type": discord.ComponentTypeLabel, "component": f})
@@ -569,4 +581,50 @@ func TestPrivateDetailsCheckOwnerOnPageTurn(t *testing.T) {
 	h.app.cfg.Guilds[10] = g
 	h.app.cfg.Owner = 2
 	expect(t, h.call(owner, click(next)), denied)
+}
+
+func TestBookingBlocksOpenConfirmationAndOtherEntrances(t *testing.T) {
+	h, d := workflowsFixture(t)
+	ctx := t.Context()
+	d.Permissions[sim.Pair{Guild: 100, User: 3}] = community.Access{View: true, History: true}
+	h.call(owner, targetMessage("愉悦送走", "44", false))
+	old := h.call(owner, form(h.form.CustomID, choice("third")))
+	h.call(trusted, targetMessage("预约送走", "44", false))
+	book := h.call(trusted, form(h.form.CustomID, choice("cloud"), input("delay", "1m")))
+	if book.button("取消预约") == "" {
+		t.Fatal(book)
+	}
+	sent := len(d.Sent)
+	expect(t, h.call(owner, click(old.button("确认执行"))), "预约编号：**#1**")
+	for _, who := range []actorInfo{owner, trusted, role} {
+		for _, mode := range []string{"愉悦送走", "预约送走", "远距送走"} {
+			r := h.call(who, targetMessage(mode, "44", false))
+			expect(t, r, "由 <@2> 预约")
+			if (r.button("取消预约") != "") != (who.user != "3") || strings.Contains(r.Content, "付费云酒馆") {
+				t.Fatal(r)
+			}
+		}
+	}
+	d.Messages[sim.Pair{Guild: 100, User: 98}] = community.Message{Guild: 10, Channel: 100, ID: 98, Author: 44}
+	for _, mode := range []string{"普通", "远距"} {
+		h.call(owner, subCommand("快速处罚", "消息", str("链接", "https://discord.com/channels/10/100/98"), str("方式", mode)))
+		expect(t, h.call(owner, form(h.form.CustomID, choice("third"))), "已被预约")
+	}
+	var n int
+	if err := h.app.store.DB().QueryRowContext(ctx, "SELECT count(*) FROM cases").Scan(&n); err != nil || n != 1 || sent != len(d.Sent) || len(d.Changes) != 0 {
+		t.Fatal(n, err, d.Sent)
+	}
+	verify := h.call(trusted, click(book.button("取消预约")))
+	expect(t, h.call(trusted, click(verify.button("确认执行"))), "已取消")
+	expect(t, h.call(owner, targetMessage("远距送走", "44", false)), "远距送走")
+}
+func TestInvalidWeight(t *testing.T) {
+	h, d := workflowsFixture(t)
+	for _, v := range [][]string{nil, {"0"}, {"3"}, {"1", "2"}} {
+		h.call(trusted, targetMessage("远距送走", "44", false))
+		expect(t, h.call(trusted, rawForm(h.form.CustomID, choice("third"), pick("weight", v...))), "计作")
+	}
+	if len(d.Changes)+len(d.Sent) != 0 {
+		t.Fatal(d.Sent)
+	}
 }

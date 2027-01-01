@@ -71,6 +71,7 @@ const (
 	broadcastPanel
 	detailsPanel
 	casesPanel
+	cancelPanel
 )
 
 const (
@@ -187,6 +188,8 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 	case confirmPanel:
 		valid = s.draft != nil && (a.operation == "confirm" ||
 			a.operation == "view" && s.draft.kind == "recallJob" && index < len(s.pages))
+	case cancelPanel:
+		valid = s.draft != nil && a.operation == "cancelOne" && index == 0
 	case casesPanel:
 		valid = a.operation == "history" && s.draft != nil
 	case broadcastPanel:

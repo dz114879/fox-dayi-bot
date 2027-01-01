@@ -108,6 +108,13 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 		}
 	}
 	switch {
+	case k == "appointment":
+		if r.Phase != "waiting" || r.DueMS <= e.Now().UnixMilli() || to != r.Source.Channel {
+			return d, "预约已变化", storage.ErrChanged
+		}
+		d.Channel, d.Title, d.Footer = to, "预约答题处罚通知", fmt.Sprintf("预约编号：#%d", r.ID)
+		d.Text = fmt.Sprintf("<@%d> 因 %s 被 <@%d> 要求重新答题。\n处罚将在 <t:%d:F> 执行。", r.Source.Author, strings.Join(strings.Fields(r.Reason), " "), r.Actor, r.DueMS/1000)
+		return d, "", nil
 	case k == "dm":
 		if to != r.Source.Author {
 			return d, "目标成员已变化", nil

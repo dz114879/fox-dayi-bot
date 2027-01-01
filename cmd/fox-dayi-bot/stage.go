@@ -67,9 +67,9 @@ type verified struct {
 	Time                int64
 }
 type auditStage struct {
-	Good, Bad int
-	Counts    map[string]int
-	Cases     []verified
+	Good, Bad      int
+	Counts, Active map[string]int
+	Cases          []verified
 }
 
 func verifyStage(ctx context.Context, path string, out io.Writer) error {
@@ -89,7 +89,7 @@ func verifyStage(ctx context.Context, path string, out io.Writer) error {
 	if err = db.QueryRowContext(ctx, "SELECT 1 FROM pragma_foreign_key_check LIMIT 1").Scan(&ok); !errors.Is(err, sql.ErrNoRows) {
 		return errors.New("暂存库外键异常")
 	}
-	report := auditStage{Counts: map[string]int{}, Cases: []verified{}}
+	report := auditStage{Active: map[string]int{}, Counts: map[string]int{}, Cases: []verified{}}
 	if report.Good, report.Bad, err = store.Counts(ctx); err != nil {
 		return err
 	}
@@ -125,6 +125,7 @@ func verifyStage(ctx context.Context, path string, out io.Writer) error {
 				return fmt.Errorf("读取暂存历史失败")
 			}
 			report.Counts[id] = page.Effective
+			report.Active[id] = page.Active
 			for _, c := range page.Cases {
 				report.Cases = append(report.Cases, verified{c.ID, c.Serial, id, c.Phase, c.Origin, c.Effective, c.CreatedMS})
 			}
