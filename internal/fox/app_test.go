@@ -246,6 +246,9 @@ func (h *harness) call(who actorInfo, data object) wire {
 		}
 		return wire{}
 	}
+	for _, e := range h.result.Embeds {
+		h.result.Content += e.Title + "\n" + e.Description
+	}
 	if err != nil || h.ack == 0 || h.result.Content == "" {
 		h.t.Fatalf("invalid response ack %d / %v", h.ack, err)
 	}

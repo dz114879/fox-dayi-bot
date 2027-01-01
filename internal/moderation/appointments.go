@@ -78,8 +78,14 @@ func (e *Engine) Appointments(ctx context.Context, p Principal) ([]Case, error) 
 	if tier < config.Trusted {
 		return nil, community.ErrDenied
 	}
-	if tier == config.Owner {
-		return cases(ctx, e.DB, "phase='waiting' ORDER BY due_ms,id")
+	return cases(ctx, e.DB, "phase='waiting' AND guild=? ORDER BY due_ms,id", p.Guild.String())
+}
+func (e *Engine) Mine(ctx context.Context, p Principal) ([]Case, error) {
+	if p.Tier(e.Config) == config.Owner {
+		return cases(ctx, e.DB, "phase='waiting' AND actor=? ORDER BY due_ms,id", p.User.String())
+	}
+	if p.Tier(e.Config) < config.Trusted {
+		return nil, community.ErrDenied
 	}
 	return cases(ctx, e.DB, "phase='waiting' AND actor=? AND guild=? ORDER BY due_ms,id", p.User.String(), p.Guild.String())
 }

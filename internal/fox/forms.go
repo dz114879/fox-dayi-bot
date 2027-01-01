@@ -21,21 +21,23 @@ import (
 )
 
 type draft struct {
-	selections []int64
-	kind       string
-	linked     bool
-	request    moderation.Request
-	review     moderation.Action
-	user       community.ID
-	id         int64
-	exemptions map[int64]string
-	approval   bool
-	why        string
-	job        broadcast.Job
-	jobList    []broadcast.Job
-	query      string
-	previews   []previewDraft
-	recall     []broadcast.Record
+	page, last, filter int
+	filters            []string
+	selections         []int64
+	kind               string
+	linked             bool
+	request            moderation.Request
+	review             moderation.Action
+	user               community.ID
+	id                 int64
+	exemptions         map[int64]string
+	approval           bool
+	why                string
+	job                broadcast.Job
+	jobList            []broadcast.Job
+	query              string
+	previews           []previewDraft
+	recall             []broadcast.Record
 }
 
 // disgo v0.21 emits disabled on selects even though modal labels forbid it.
@@ -194,6 +196,9 @@ func (a *App) confirmation(id string, s panel, index int) reply {
 		buttons = pageButtons(id, "view", index, len(s.pages))
 	}
 	buttons = append(buttons, discord.NewDangerButton(label, buttonID(id, "confirm", 0)), discord.NewSecondaryButton(back, buttonID(id, "close", 0)))
+	if d.kind == "punish" || d.kind == "revoke" {
+		return card(a.jobs.label(d.kind)+" · 请核对", s.pages[index], discord.NewActionRow(buttons...))
+	}
 	return reply{text: "**" + a.jobs.label(d.kind) + " · 请核对**\n" + view.Clip(s.pages[index], 1750), rows: []discord.LayoutComponent{discord.NewActionRow(buttons...)}}
 }
 func (a *App) verifyMessage(ctx context.Context, p community.Principal, d *draft) bool {
@@ -267,12 +272,12 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 func (a *App) plan(r moderation.Request) string {
 	reason := r.Choice.Reason
 	var text strings.Builder
-	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n私信小作文 · %s\n计作 · %d 次\n来源 · %s", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Choice.Name, r.Weight, r.Source.Link())
+	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n私信小作文 · %s\n计作 · %d 次\n来源 · %s", person(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Choice.Name, r.Weight, r.Source.Link())
 	if r.Delay != "" {
 		fmt.Fprintf(&text, "\n预约延迟 · %s", r.Delay)
 	}
 	for _, g := range community.Scopes(a.cfg, r.Source.Guild) {
-		fmt.Fprintf(&text, "\n服务器 %d · 候选身份组 %s", g.Guild, idList(g.Roles))
+		fmt.Fprintf(&text, "\n服务器 %d · 候选身份组 %s", g.Guild, roleMentions(g.Roles))
 	}
 	return text.String()
 }

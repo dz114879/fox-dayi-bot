@@ -68,7 +68,7 @@ func TestLocalProfile(t *testing.T) {
 		case 2:
 			h.call(role, inspectMessage(fmt.Sprint(50100+i), object{"content": "sub.example.com 192.0.2.8 www.example.org"}))
 		case 3:
-			h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44")))
+			h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44")))
 		}
 		if i%25 == 0 {
 			high = max(high, currentKiB(t))

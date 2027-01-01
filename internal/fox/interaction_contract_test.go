@@ -74,7 +74,7 @@ func TestPenaltyModalWireAndRejectedSubmissions(t *testing.T) {
 	r := h.call(trusted, form(h.form.CustomID, choice("custom"), input("custom", "撤消的原因")))
 	expect(t, h.call(trusted, click(r.button("取消"))), "已关闭")
 	expect(t, h.call(trusted, click(r.button("确认执行"))), expired)
-	expect(t, h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44"))), "暂无")
+	expect(t, h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44"))), "暂无")
 	if len(d.Changes) != 0 || len(d.Sent) != 0 {
 		t.Fatal("invalid or cancelled form changed roles or sent a notification")
 	}
@@ -116,37 +116,30 @@ func TestHistorySelectorAndReadOnlyPagination(t *testing.T) {
 	expect(t, h.call(trusted, form(h.form.CustomID, choice("flush"))), "有效 1 次")
 	before := len(d.Sent)
 	picker := object{"type": 6, "name": "用户", "value": "44"}
-	selected := subCommand("快速处罚", "历史", picker)
+	selected := subCommand("快速处罚", "查询", picker)
 	selected["resolved"] = object{"users": object{"44": object{"id": "44", "username": "模拟成员"}}}
-	byID := h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44")))
+	byID := h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44")))
 	first := h.call(trusted, selected)
-	if byID.Content != first.Content || strings.Index(first.Content, "记录 #3") > strings.Index(first.Content, "记录 #2") {
-		t.Fatal(byID.Content, first.Content)
+	if byID.Content != first.Content || len(first.Embeds) != 1 || strings.Index(first.Content, "#3") > strings.Index(first.Content, "#2") || strings.Contains(first.Content, "#1") {
+		t.Fatal(first)
 	}
-	for _, want := range []string{"记录 #3", "记录 #2", "当前有效 1 次", "原序号 17", "已撤销", "服务器 20", "模拟成员 (44)", "远距", "劝冲水", "10 · 移除", "/10/100/88"} {
+	for _, want := range []string{"#3 · 劝冲水 · 计 1 次", "#2 · 旧原因", "有效处罚 1 次 · 处罚记录 2 条 · 已撤销 1 条", "/10/100/88"} {
 		expect(t, first, want)
 	}
-	last := h.call(trusted, click(first.button("下一页")))
-	for _, want := range []string{"历史同步", "第 2 页", "记录 #1", "原序号 未记录", "原消息 · 未记录", "分服明细 · 未记录", "执行者 未记录"} {
-		expect(t, last, want)
-	}
-	if h.call(trusted, click(last.button("上一页"))).Content != first.Content {
-		t.Fatal("history changed on a read")
-	}
-	for _, r := range []wire{first, last} {
-		for _, row := range r.Components {
-			for _, b := range row.Buttons {
-				if !slices.Contains([]string{"上一页", "下一页", "关闭"}, b.Label) {
-					t.Fatal("unexpected history action", b.Label)
-				}
-			}
-		}
-	}
+	all := h.call(trusted, click(first.button("全部记录")))
+	expect(t, all, "#1")
+	expect(t, all, "历史同步")
+	expect(t, all, "执行者 未记录")
+	selectedDetail := h.call(trusted, click(all.button("详情 #3")))
+	expect(t, h.call(trusted, click(selectedDetail.button("返回历史"))), "共 3 条记录")
 	detail := h.call(trusted, subCommand("快速处罚", "详情", str("编号", "3")))
-	for _, want := range []string{"服务器 10", "移除项", "身份组 17", "已完成", "/10/100/88"} {
+	if detail.Content != selectedDetail.Content {
+		t.Fatal(detail)
+	}
+	for _, want := range []string{"服务器 10", "移除项", "<@&17>", "已完成", "/10/100/88"} {
 		expect(t, detail, want)
 	}
-	both := subCommand("快速处罚", "历史", picker, str("用户id", "45"))
+	both := subCommand("快速处罚", "查询", picker, str("用户id", "45"))
 	both["resolved"] = selected["resolved"]
 	expect(t, h.call(trusted, both), "二选一")
 	expect(t, h.call(member, selected), denied)

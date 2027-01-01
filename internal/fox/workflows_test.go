@@ -110,7 +110,7 @@ func TestPreviewModalAndAccess(t *testing.T) {
 	expect(t, r, "模拟成员")
 	expect(t, h.call(trusted, data), expired)
 	expect(t, h.call(trusted, click(r.button("确认预览"))), "数据和服务器保持原样")
-	expect(t, h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44"))), "暂无")
+	expect(t, h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44"))), "暂无")
 	expect(t, h.call(trusted, subCommand("快速处罚", "消息", str("链接", "https://discord.com/channels/20/100/88"), str("方式", "远距"))), "当前服务器")
 	expect(t, h.call(role, targetMessage("远距送走", "44", false)), "远距送走")
 	expect(t, h.call(member, form(h.form.CustomID, choice("custom"), input("custom", "自定义示例"))), denied)
@@ -149,7 +149,7 @@ func TestContextPunishmentRechecksSourceAccess(t *testing.T) {
 				t.Fatalf("accepted after permission loss: role writes=%d sends=%d reply=%s", len(d.Changes), len(d.Sent), r.Content)
 			}
 			expect(t, r, "读取")
-			expect(t, h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44"))), "暂无")
+			expect(t, h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44"))), "暂无")
 		})
 	}
 }
@@ -174,7 +174,7 @@ func TestContextPunishmentChannelRestrictions(t *testing.T) {
 			}
 			d.Channels[100] = ch
 			expect(t, h.call(owner, form(h.form.CustomID, choice("third"))), "都能读取")
-			expect(t, h.call(owner, subCommand("快速处罚", "历史", str("用户id", "44"))), "暂无")
+			expect(t, h.call(owner, subCommand("快速处罚", "查询", str("用户id", "44"))), "暂无")
 			if len(d.Changes)+len(d.Sent) != 0 {
 				t.Fatal("unverified Owner request caused writes")
 			}
@@ -248,11 +248,11 @@ func TestInteractionFromFormToHistoryAndRevoke(t *testing.T) {
 	if len(d.Changes) != 1 {
 		t.Fatal(d.Changes)
 	}
-	hist := subCommand("快速处罚", "历史", str("用户id", "44"))
+	hist := subCommand("快速处罚", "查询", str("用户id", "44"))
 	expect(t, h.call(role, hist), "付费云酒馆")
 	r = h.call(trusted, subCommand("快速处罚", "撤销", str("目标", "44")))
 	expect(t, h.call(trusted, click(r.button("确认执行"))), "已撤销")
-	expect(t, h.call(trusted, hist), "当前有效 0 次")
+	expect(t, h.call(trusted, hist), "有效处罚 0 次")
 	h.call(trusted, targetMessage("预约送走", "45", false))
 	expect(t, h.call(trusted, form(h.form.CustomID, choice("flush"), input("delay", "1m"))), "等待执行")
 	expect(t, h.call(trusted, subCommand("快速处罚", "预约列表")), "劝冲水")
@@ -364,21 +364,20 @@ func TestDelegatedPunishmentAndVote(t *testing.T) {
 	h.call(trusted, targetMessage("远距送走", "44", false))
 	r := h.call(trusted, form(h.form.CustomID, choice("third")))
 	expect(t, r, "有效 1 次")
-	expect(t, r, "<https://discord.com/channels/10/100/88>")
+	expect(t, r, "https://discord.com/channels/10/100/88")
 	if strings.Contains(r.Content, "未找到管理日志目标") {
 		t.Fatal(r.Content)
 	}
 	detail := subCommand("快速处罚", "详情", str("编号", "1"))
 	r = h.call(trusted, detail)
-	if strings.Contains(r.Content, "/channels/20/") || strings.Contains(r.Content, "投票") {
-		t.Fatal("management details exposed to source moderator", r.Content)
-	}
+	expect(t, r, "/channels/20/")
+	expect(t, r, "投票")
 	v, err := h.app.jobs.mod.VoteStatus(t.Context(), community.Principal{Guild: 20, User: 4}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r = h.call(owner, detail)
-	expect(t, r, "<https://discord.com/channels/20/212/"+v.Panel.String()+">")
+	expect(t, r, "https://discord.com/channels/20/212/"+v.Panel.String())
 	if strings.Count(r.Content, "/channels/20/211/") != 2 || strings.Count(r.Content, "/channels/10/100/") != 2 || strings.Contains(r.Content, "/channels/10/212/") {
 		t.Fatal("incorrect snapshot, card, original, public or vote links", r.Content)
 	}
@@ -521,7 +520,7 @@ func TestIndependentWorkflowSwitches(t *testing.T) {
 	}
 }
 
-func TestOwnerInspectionAndHiddenEvidence(t *testing.T) {
+func TestTrustedEvidenceAndOwnerIssues(t *testing.T) {
 	h, d := workflowsFixture(t)
 	d.OnSend = func(m community.Delivery) community.Receipt {
 		if m.Kind == "dm" {
@@ -536,10 +535,9 @@ func TestOwnerInspectionAndHiddenEvidence(t *testing.T) {
 	expect(t, h.call(owner, issues), "待核对 1")
 	detail := subCommand("快速处罚", "详情", str("编号", "1"))
 	r := h.call(trusted, detail)
-	expect(t, r, "移除项 1")
-	if strings.Contains(r.Content, "/111/833") || strings.Contains(r.Content, "成员私信") {
-		t.Fatal("private record leaked")
-	}
+	expect(t, r, "操作 #1")
+	expect(t, r, "/111/833")
+	expect(t, r, "成员私信")
 	r = h.call(owner, detail)
 	expect(t, r, "/111/833")
 	expect(t, r, "成员私信")
@@ -581,7 +579,8 @@ func TestPrivateDetailsCheckOwnerOnPageTurn(t *testing.T) {
 	if next == "" {
 		t.Fatal("expected audit on second page")
 	}
-	expect(t, h.call(owner, click(next)), "操作审计")
+	first2 := h.call(owner, subCommand("快速处罚", "详情", str("编号", "1")))
+	expect(t, h.call(owner, click(first2.button("下一页"))), "操作审计")
 	g := h.app.cfg.Guilds[10]
 	g.Users = append(g.Users, 1)
 	h.app.cfg.Guilds[10] = g
@@ -632,5 +631,47 @@ func TestInvalidWeight(t *testing.T) {
 	}
 	if len(d.Changes)+len(d.Sent) != 0 {
 		t.Fatal(d.Sent)
+	}
+}
+
+func TestBookingListAndWeightedProfile(t *testing.T) {
+	h, d := workflowsFixture(t)
+	list := subCommand("快速处罚", "预约列表")
+	for i := 0; i < 5; i++ {
+		h.call(trusted, targetMessage("预约送走", "44", false))
+		h.call(trusted, rawForm(h.form.CustomID, choice("plug"), pick("essay", "auto"), pick("weight", "2"), input("delay", "1m")))
+		if i == 0 {
+			r := h.call(role, list)
+			expect(t, r, "假插头")
+			detail := h.call(role, click(r.button("详情 #1")))
+			if detail.button("取消预约") != "" {
+				t.Fatal(detail)
+			}
+			expect(t, h.call(role, click(h.call(role, list).button("我的预约"))), "暂无")
+			expect(t, h.call(actorInfo{"1", "20", "200", nil}, list), "暂无")
+		}
+		if i < 4 {
+			r := h.call(trusted, list)
+			detail := h.call(trusted, click(r.Components[1].Buttons[0].ID))
+			verify := h.call(trusted, click(detail.button("取消预约")))
+			expect(t, h.call(trusted, click(verify.button("确认执行"))), "已取消")
+		}
+	}
+	h.at = h.at.Add(time.Minute)
+	work, err := h.app.jobs.mod.Claim(t.Context(), h.at)
+	if err != nil || work == nil {
+		t.Fatal(err)
+	}
+	if err := work(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r := h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44")))
+	expect(t, r, "有效处罚 2 次 · 处罚记录 1 条 · 已撤销 0 条")
+	expect(t, r, "#5 · 假插头 · 计 2 次")
+	other := h.call(trusted, click(r.button("预约记录")))
+	expect(t, other, "共 5 条记录")
+	expect(t, h.call(trusted, click(other.button("下一页"))), "#1")
+	if len(d.Changes) != 1 {
+		t.Fatal(d.Changes)
 	}
 }

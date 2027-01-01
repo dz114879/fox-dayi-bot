@@ -71,6 +71,7 @@ const (
 	broadcastPanel
 	detailsPanel
 	casesPanel
+	recordPanel
 	cancelPanel
 )
 
@@ -191,7 +192,9 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 	case cancelPanel:
 		valid = s.draft != nil && a.operation == "cancelOne" && index == 0
 	case casesPanel:
-		valid = a.operation == "history" && s.draft != nil
+		valid = s.draft != nil && (a.operation == "reload" || (a.operation == "history" && index <= s.draft.last) || (a.operation == "filter" && index < len(s.draft.filters)) || (a.operation == "record" && index < len(s.draft.selections)))
+	case recordPanel:
+		valid = s.draft != nil && (a.operation == "detailPage" && index < len(s.pages) || a.operation == "returnList" && s.draft.kind != "")
 	case broadcastPanel:
 		if s.draft == nil {
 			return action{}, expired
@@ -230,9 +233,10 @@ func (p *panels) consume(id string) bool {
 }
 
 type reply struct {
-	text  string
-	rows  []discord.LayoutComponent
-	files []*discord.File
+	embeds []discord.Embed
+	text   string
+	rows   []discord.LayoutComponent
+	files  []*discord.File
 }
 
 func plain(s string) reply { return reply{text: s} }
@@ -274,4 +278,8 @@ func (a *App) showPages(who caller, kind panelKind, pages []string) reply {
 		return plain(busy)
 	}
 	return pageReply(id, s, 0, who.tier)
+}
+
+func card(title, text string, rows ...discord.LayoutComponent) reply {
+	return reply{embeds: []discord.Embed{{Title: title, Description: text}}, rows: rows}
 }

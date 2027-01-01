@@ -3,6 +3,7 @@ package fox
 import (
 	"context"
 	"fmt"
+	"github.com/disgoorg/disgo/discord"
 	"strings"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 	"fox-dayi-bot/internal/moderation"
 	"fox-dayi-bot/internal/ops"
 	"fox-dayi-bot/internal/view"
-	"github.com/disgoorg/disgo/discord"
 )
 
 func dayTime(ms int64) string {
@@ -22,47 +22,33 @@ func dayTime(ms int64) string {
 }
 func originalMessage(c moderation.Case) string {
 	s := c.Source
-	if c.Origin == "legacy.sync" && s.ID != 0 {
-		return fmt.Sprintf("原消息 · 未记录 · 同步消息 ID %d", s.ID)
+	if c.Origin == "legacy.sync" {
+		return "原消息 · 未记录（历史同步）"
 	}
 	if s.Guild != 0 && s.Channel != 0 && s.ID != 0 {
-		return "<" + s.Link() + ">"
+		return s.Link()
 	}
 	if link, ok := parseLink(c.LegacyMessageLink); ok &&
 		(s.Guild == 0 || s.Guild == link.guild) && (s.Channel == 0 || s.Channel == link.channel) && (s.ID == 0 || s.ID == link.message) {
 		location := community.Message{Guild: link.guild, Channel: link.channel, ID: link.message}
-		return "原消息 · <" + location.Link() + ">"
+		return location.Link()
 	}
 	return "原消息 · 未记录"
 }
 
 func caseLine(c moderation.Case) string {
-	serial := "未记录"
-	if c.Serial > 0 {
-		serial = fmt.Sprintf("%d", c.Serial)
-	}
-	reason := view.Text(c.Reason, 300)
-	if reason == "" {
-		reason = "未记录"
-	}
-	origin := map[string]string{"local": "本地", "legacy.local": "旧版本地", "legacy.sync": "历史同步"}[c.Origin]
-	if origin == "" {
-		origin = "来源未记录"
-	}
 	mode := map[moderation.Mode]string{moderation.Normal: "普通", moderation.Remote: "远距", moderation.Appointment: "预约", "legacy": "旧版"}[c.Mode]
-	if mode != "" {
-		origin += " · " + mode
+	body := fmt.Sprintf("**记录 #%d · %s · %s**\n目标 %s · 执行者 %s\n原因 %s · 计作 %d 次\n时间 %s", c.ID, mode, moderation.PhaseText(c.Phase), person(c.Source.Name, c.Source.Author), person(c.ActorName, c.Actor), reasonLabel(c), c.Weight, dayTime(c.CreatedMS))
+	if c.Notice.Name != "" {
+		body += " · 小作文 " + view.Text(c.Notice.Name, 80)
 	}
-	if c.Source.Guild > 0 {
-		origin += fmt.Sprintf(" · 服务器 %d", c.Source.Guild)
-	} else {
-		origin += " · 来源服未记录"
-	}
-	text := fmt.Sprintf("**记录 #%d · %s**　%s\n目标 %s　执行者 %s\n%s · 原序号 %s", c.ID, moderation.PhaseText(c.Phase), dayTime(c.CreatedMS), nameID(c.Source.Name, c.Source.Author), nameID(c.ActorName, c.Actor), origin, serial)
 	if c.DueMS > 0 {
-		text += "\n预约时间 " + dayTime(c.DueMS)
+		body += fmt.Sprintf("\n预约时间 <t:%d:F>", c.DueMS/1000)
 	}
-	return text + fmt.Sprintf("\n计作 · %d 次\n", c.Weight) + originalMessage(c) + "\n原因 " + reason
+	if c.Source.Guild == 0 {
+		body += "\n来源服未记录"
+	}
+	return body + "\n" + originalMessage(c)
 }
 func (a *App) receipt(who caller, r moderation.Report, problem error) reply {
 	blocks := []view.Block{{Body: caseLine(r.Case)}}
@@ -74,7 +60,7 @@ func (a *App) receipt(who caller, r moderation.Report, problem error) reply {
 		blocks = append(blocks, view.Block{Body: warning})
 	}
 	for _, g := range r.Results {
-		blocks = append(blocks, view.Block{Body: fmt.Sprintf("服务器 %d · %s · %s", g.Guild, g.Op, view.Text(g.Summary, 600))})
+		blocks = append(blocks, view.Block{Body: fmt.Sprintf("%s · %s · %s", r.GuildLabel(g.Guild), map[string]string{"remove": "移除", "restore": "恢复"}[g.Op], r.ResultLabel(g))})
 	}
 	if line := r.DMProgress(); line != "" {
 		blocks = append(blocks, view.Block{Body: line})
@@ -89,58 +75,6 @@ func (a *App) receipt(who caller, r moderation.Report, problem error) reply {
 	}
 	return a.privatePages(who, fmt.Sprintf("执行回执 · 有效 %d 次", r.Count), blocks)
 }
-func (a *App) history(ctx context.Context, who caller, p community.Principal, u community.ID, page int) reply {
-	const width = 2
-	history, err := a.jobs.mod.History(ctx, p, u, page*width, width)
-	if err != nil {
-		return workflowError(err)
-	}
-	if len(history.Cases) == 0 {
-		return plain("该用户暂无更多历史记录。")
-	}
-	var parts []string
-	for _, c := range history.Cases {
-		r, err := a.jobs.mod.Detail(ctx, p, c.ID)
-		if err != nil {
-			return workflowError(err)
-		}
-		var results []string
-		exempt := false
-		for _, a := range r.Actions {
-			if a.State == "exempt" {
-				exempt = true
-			}
-		}
-		if exempt && c.Phase == "revoked" {
-			results = append(results, "已撤销，部分身份组未恢复")
-		}
-		for _, g := range r.Results {
-			kind := "移除"
-			if g.Op == "restore" {
-				kind = "恢复"
-			}
-			results = append(results, fmt.Sprintf("%d · %s · %s", g.Guild, kind, view.Text(g.Summary, 300)))
-		}
-		if len(results) == 0 {
-			results = append(results, "分服明细 · 未记录")
-		}
-		parts = append(parts, view.Clip(caseLine(c), 620)+"\n"+view.Clip(strings.Join(results, "\n"), 270))
-	}
-	res := plain(fmt.Sprintf("**全服历史 · 共 %d 条记录 · 当前有效 %d 次 · 第 %d 页**\n\n%s", history.Total, history.Effective, page+1, strings.Join(parts, "\n\n")))
-	last := (page+1)*width >= history.Total
-	if page == 0 && last {
-		return res
-	}
-	id := a.panels.add(who, panel{kind: casesPanel, draft: &draft{user: u}}, a.now())
-	if id == "" {
-		return plain(busy)
-	}
-	res.rows = []discord.LayoutComponent{discord.NewActionRow(
-		discord.NewSecondaryButton("上一页", buttonID(id, "history", max(0, page-1))).WithDisabled(page == 0),
-		discord.NewSecondaryButton("下一页", buttonID(id, "history", page+1)).WithDisabled(last),
-		discord.NewSecondaryButton("关闭", buttonID(id, "close", 0)))}
-	return res
-}
 func (a *App) workflowSlash(ctx context.Context, who caller, p community.Principal, d discord.SlashCommandInteractionData) reply {
 	op := *d.SubCommandName
 	if d.CommandName() == "定时广播" {
@@ -153,13 +87,13 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 		if !valid {
 			return plain("请填写有效的处罚记录编号。")
 		}
-		return a.caseDetail(ctx, who, p, n)
+		return a.caseDetail(ctx, who, p, n, draft{})
 	case "异常":
 		if d.CommandName() != "处罚核实" || who.tier != config.Owner {
 			return plain(denied)
 		}
 		return a.issues(ctx, who, p, d.String("早于"))
-	case "历史":
+	case "查询":
 		u := d.User("用户").ID
 		if raw := d.String("用户id"); raw != "" {
 			if u != 0 {
@@ -170,24 +104,16 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 		if u == 0 {
 			return plain("请选择用户或填写有效的用户 ID。")
 		}
-		return a.history(ctx, who, p, u, 0)
+		return a.records(ctx, who, p, draft{kind: "profile", user: u, filters: []string{"处罚历史", "预约记录", "全部记录"}})
 	case "预约列表":
-		list, err := m.Appointments(ctx, p)
-		if err != nil {
-			return workflowError(err)
-		}
-		var blocks []view.Block
-		for _, c := range list {
-			blocks = append(blocks, view.Block{Body: caseLine(c)})
-		}
-		return a.privatePages(who, "待执行预约 · 北京时间", blocks)
+		return a.records(ctx, who, p, draft{kind: "bookings", filters: []string{"全部预约", "我的预约"}})
 	case "取消预约":
 		if !valid {
 			return plain("请填写有效预约编号。")
 		}
 		return a.cancelOne(ctx, who, p, n)
 	case "取消我的预约":
-		list, err := m.Appointments(ctx, p)
+		list, err := m.Mine(ctx, p)
 		if err != nil {
 			return workflowError(err)
 		}
@@ -225,7 +151,7 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 		for _, a := range r.Actions {
 			if a.Op == "remove" && a.State == "done" {
 				count++
-				text += fmt.Sprintf("\n移除项 %d · 服 %d · 身份组 %d", a.ID, a.Guild, a.Role)
+				text += fmt.Sprintf("\n移除项 %d · %s · %s", a.ID, r.GuildLabel(a.Guild), r.RoleLabel(a.Role))
 			}
 		}
 		if count == 0 {
@@ -293,8 +219,17 @@ func (a *App) workflowButton(ctx context.Context, who caller, p community.Princi
 	switch act.operation {
 	case "cancelOne":
 		return a.cancelOne(ctx, who, p, d.id)
-	case "history":
-		return a.history(ctx, who, p, d.user, act.page)
+	case "history", "filter", "returnList", "reload":
+		if act.operation == "filter" {
+			d.filter, d.page = act.page, 0
+		} else if act.operation == "history" {
+			d.page = act.page
+		}
+		return a.records(ctx, who, p, d)
+	case "record":
+		return a.caseDetail(ctx, who, p, d.selections[act.page], d)
+	case "detailPage":
+		return a.detailPage(who, d, act.panel.title, act.panel.pages, act.page)
 	case "confirm":
 		if d.kind == "discardDraft" {
 			return a.deleteDraft(ctx, who, d.id)

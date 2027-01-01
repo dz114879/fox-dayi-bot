@@ -19,21 +19,24 @@ func TestLegacyHistoryLinkIsDisplayOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := h.call(trusted, subCommand("快速处罚", "历史", str("用户id", "44")))
+	first := h.call(trusted, subCommand("快速处罚", "查询", str("用户id", "44")))
 	detail := h.call(owner, subCommand("快速处罚", "详情", str("编号", "1")))
 	for _, r := range []wire{first, detail} {
-		expect(t, r, "<https://discord.com/channels/10/100/1045>")
-		expect(t, r, "来源服未记录")
+		expect(t, r, "https://discord.com/channels/10/100/1045")
+		if strings.Contains(r.Content, "<https:") {
+			t.Fatal("masked message link")
+		}
 		if strings.Count(r.Content, "https://") != 1 || strings.Contains(r.Content, "secret") {
 			t.Fatal(r.Content)
 		}
 	}
-	last := h.call(trusted, click(first.button("下一页")))
-	for _, r := range []wire{first, last} {
+	all := h.call(trusted, click(first.button("全部记录")))
+	last := h.call(trusted, click(all.button("下一页")))
+	for _, r := range []wire{all, last} {
 		expect(t, r, "共 4 条记录")
-		expect(t, r, "当前有效 1 次")
+		expect(t, r, "有效处罚 1 次")
 	}
-	expect(t, last, "同步消息 ID 3000")
+	expect(t, last, "历史同步")
 	if strings.Contains(last.Content, "https://") {
 		t.Fatal(last.Content)
 	}

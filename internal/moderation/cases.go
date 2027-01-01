@@ -383,11 +383,15 @@ func (e *Engine) Detail(ctx context.Context, p Principal, id int64) (Report, err
 }
 
 type HistoryPage struct {
-	Cases                    []Case
-	Total, Effective, Active int
+	Cases                             []Case
+	Total, Effective, Active, Revoked int
+	Waiting                           *Case
 }
 
 func (e *Engine) History(ctx context.Context, p Principal, u ID, offset, limit int) (HistoryPage, error) {
+	return e.Timeline(ctx, p, u, "all", offset, limit)
+}
+func (e *Engine) Timeline(ctx context.Context, p Principal, u ID, filter string, offset, limit int) (HistoryPage, error) {
 	var page HistoryPage
 	if p.Tier(e.Config) < config.Trusted {
 		return page, community.ErrDenied
@@ -395,11 +399,26 @@ func (e *Engine) History(ctx context.Context, p Principal, u ID, offset, limit i
 	if u == 0 || offset < 0 || limit < 1 || limit > 100 {
 		return page, community.ErrInvalid
 	}
-	if err := e.DB.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(weight*effective),0),coalesce(sum(effective),0) FROM cases WHERE user_id=?", u.String()).Scan(&page.Total, &page.Effective, &page.Active); err != nil {
+	cond := map[string]string{"all": "1", "active": "(effective=1 OR phase='revoked')", "scheduled": "mode='appointment'"}[filter]
+	if cond == "" {
+		return page, community.ErrInvalid
+	}
+	tx, err := e.DB.BeginTx(ctx, nil)
+	if err != nil {
 		return page, err
 	}
-	var err error
-	page.Cases, err = cases(ctx, e.DB, "user_id=? ORDER BY created_ms DESC,id DESC LIMIT ? OFFSET ?", u.String(), limit, offset)
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE "+cond+"),coalesce(sum(weight*effective),0),coalesce(sum(effective),0),count(*) FILTER(WHERE phase='revoked') FROM cases WHERE user_id=?", u.String()).Scan(&page.Total, &page.Effective, &page.Active, &page.Revoked); err != nil {
+		return page, err
+	}
+	waiting, err := cases(ctx, tx, "user_id=? AND phase='waiting' LIMIT 1", u.String())
+	if err != nil {
+		return page, err
+	}
+	if len(waiting) > 0 {
+		page.Waiting = &waiting[0]
+	}
+	page.Cases, err = cases(ctx, tx, "user_id=? AND "+cond+" ORDER BY created_ms DESC,id DESC LIMIT ? OFFSET ?", u.String(), limit, offset)
 	return page, err
 }
 func audit(ctx context.Context, tx *sql.Tx, c Case, actor ID, kind string, a *Action, before, after, why string, at int64) error {

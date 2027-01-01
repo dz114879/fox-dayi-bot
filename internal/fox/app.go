@@ -274,7 +274,10 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 	if result.rows == nil {
 		result.rows = []discord.LayoutComponent{}
 	}
-	_, err := a.api.UpdateInteractionResponse(a.botID, e.Token(), discord.MessageUpdate{
+	if result.embeds == nil {
+		result.embeds = []discord.Embed{}
+	}
+	_, err := a.api.UpdateInteractionResponse(a.botID, e.Token(), discord.MessageUpdate{Embeds: &result.embeds,
 		Files: result.files, Content: &result.text, Components: &result.rows, AllowedMentions: quiet,
 	}, rest.WithCtx(ctx))
 	return err

@@ -56,7 +56,7 @@ func channelLink(guild, channel, message community.ID) string {
 		return ""
 	}
 	location := community.Message{Guild: guild, Channel: channel, ID: message}
-	return "\n<" + location.Link() + ">"
+	return "\n" + location.Link()
 }
 
 func deliveryLine(c moderation.Case, d community.Result, links bool) string {
@@ -102,15 +102,9 @@ func actionLabel(state string) string {
 	return moderation.PhaseText(state)
 }
 
-func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal, id int64) reply {
-	var info moderation.Inspection
-	var err error
+func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal, id int64, back draft) reply {
 	admin := who.tier == config.Owner
-	if admin {
-		info, err = a.jobs.mod.Inspect(ctx, p, id)
-	} else {
-		info.Report, err = a.jobs.mod.Detail(ctx, p, id)
-	}
+	info, err := a.jobs.mod.Inspect(ctx, p, id)
 	if err != nil {
 		return workflowError(err)
 	}
@@ -124,30 +118,36 @@ func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal,
 		if g.Op == "restore" {
 			op = "恢复"
 		}
-		add("分服结果", fmt.Sprintf("服务器 %d · %s · %s", g.Guild, op, view.Text(g.Summary, 1000)))
+		add("分服结果", fmt.Sprintf("%s · %s · %s", info.GuildLabel(g.Guild), op, info.ResultLabel(g)))
 	}
 	for _, x := range info.Actions {
 		op := "移除项"
 		if x.Op == "restore" {
 			op = "恢复项"
 		}
-		line := fmt.Sprintf("%s %d · 服 %d · 身份组 %d · %s\n%s", op, x.ID, x.Guild, x.Role, actionLabel(x.State), dayTime(x.ChangedMS))
+		line := fmt.Sprintf("%s · %s · %s · %s\n%s", op, info.GuildLabel(x.Guild), info.RoleLabel(x.Role), actionLabel(x.State), dayTime(x.ChangedMS))
 		if admin && x.Attempt > 0 {
 			line += fmt.Sprintf(" · 第 %d 次尝试", x.Attempt)
 		}
 		if admin && x.Detail != "" {
 			line += " · " + view.Text(x.Detail, 300)
 		}
-		add("身份组处理", line)
+		add("身份组处理", line+fmt.Sprintf(" · 技术明细：操作 #%d", x.ID))
+	}
+	if line := info.DMProgress(); line != "" {
+		add("通知", line)
+	}
+	for _, d := range info.Deliveries {
+		add("留证和通知", deliveryLine(info.Case, d, true))
+	}
+	if info.Vote != nil {
+		v := info.Vote
+		add("投票", v.Description()+channelLink(v.Guild, v.Channel, v.Panel))
+	}
+	if info.Serial > 0 {
+		add("技术明细", fmt.Sprintf("原始处罚序号 %d", info.Serial))
 	}
 	if admin {
-		for _, d := range info.Deliveries {
-			add("留证和通知", deliveryLine(info.Case, d, true))
-		}
-		if info.Vote != nil {
-			v := info.Vote
-			add("投票", v.Description()+channelLink(v.Guild, v.Channel, v.Panel))
-		}
 		for _, x := range info.Audit {
 			action := map[string]string{"resolve": "结果核实", "cancel": "取消预约", "reverse": "发起撤销", "exempt": "豁免恢复"}[x.Action]
 			if x.ActionID != 0 {
@@ -156,7 +156,14 @@ func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal,
 			add("操作审计", fmt.Sprintf("%s · %s · 操作者 %d\n%s → %s\n%s", dayTime(x.AtMS), action, x.Actor, actionLabel(x.Before), actionLabel(x.After), view.Text(x.Reason, 1400)))
 		}
 	}
-	return a.privatePages(who, fmt.Sprintf("记录详情 · 当前有效 %d 次", info.Count), blocks)
+	if back.kind == "bookings" && (info.Source.Guild != p.Guild || info.Phase != "waiting") {
+		return plain("预约状态已变化，请刷新预约列表。")
+	}
+	result := a.detailPage(who, back, fmt.Sprintf("记录详情 · 当前有效 %d 次", info.Count), view.Pages(blocks), 0)
+	if back.kind == "bookings" {
+		return a.withCancel(who, p, info.Case, result)
+	}
+	return result
 }
 
 func cursor(raw string) (int64, bool) {

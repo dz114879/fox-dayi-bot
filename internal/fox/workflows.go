@@ -117,7 +117,7 @@ func operationCommands() []discord.ApplicationCommandCreate {
 		discord.MessageCommandCreate{Name: "预约送走"},
 		discord.SlashCommandCreate{Name: "快速处罚", Description: "按当前服消息链接处理，查询历史与预约", Options: []discord.ApplicationCommandOption{
 			sub("消息", "通过同服消息链接发起处理", stringOption("链接", "Discord 原消息链接", 300, true), choice("方式", "选择操作方式", "普通", "远距")),
-			sub("历史", "查询用户在全部服务器的历史记录", selector, uid),
+			sub("查询", "查询用户在全部服务器的历史记录", selector, uid),
 			sub("详情", "按记录编号查看分服结果和处理明细", number),
 			sub("撤销", "定位全局最近一次有效处罚", target),
 			sub("例外撤销", "逐项核对永久无法恢复的身份组（Owner）", target, stringOption("移除项", "原始移除操作编号", 19, true), basis),

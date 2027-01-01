@@ -49,7 +49,7 @@ func TestBookingNeedsNativePair(t *testing.T) {
 	check(t, errors.Is(err, ErrLocked), err)
 	listing, err := f.Appointments(f.ctx, other)
 	must(t, err)
-	check(t, len(listing) == 0, listing)
+	check(t, len(listing) == 1 && listing[0].ID == v.ID, listing)
 	_, err = f.Cancel(f.ctx, other, v.ID)
 	check(t, errors.Is(err, community.ErrDenied), err)
 	f.d.OnSend = func(d community.Delivery) community.Receipt {

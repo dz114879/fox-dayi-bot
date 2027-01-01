@@ -9,7 +9,7 @@ import (
 	"fox-dayi-bot/internal/config"
 )
 
-// Administrative data stays separate from the Trusted user's history.
+// Review evidence is fetched only for the current Owner.
 type AuditEntry struct {
 	Actor                         ID
 	Action, Before, After, Reason string
@@ -23,7 +23,7 @@ type Inspection struct {
 
 func (e *Engine) Inspect(ctx context.Context, p Principal, id int64) (Inspection, error) {
 	var info Inspection
-	if p.Tier(e.Config) != config.Owner {
+	if p.Tier(e.Config) < config.Trusted {
 		return info, community.ErrDenied
 	}
 	r, err := e.report(ctx, id)
@@ -36,6 +36,9 @@ func (e *Engine) Inspect(ctx context.Context, p Principal, id int64) (Inspection
 		info.Vote = &v
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return info, err
+	}
+	if p.Tier(e.Config) != config.Owner {
+		return info, nil
 	}
 	rows, err := e.DB.QueryContext(ctx, `SELECT actor,action,coalesce(action_id,0),before_state,after_state,reason,at_ms FROM case_audit WHERE case_id=? ORDER BY id DESC`, id)
 	if err != nil {
