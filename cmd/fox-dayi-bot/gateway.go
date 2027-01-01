@@ -204,17 +204,6 @@ func (s *service) serve(ctx context.Context, store *catalog.Store, token string,
 	s.app.SetReporter(func(code ops.Code, id uint64) { s.alerts.Emit(code, id) })
 	s.recoverTasks = sync.OnceValue(s.recoverWorkflows)
 	slog.Info("任务执行开关", "broadcast", s.cfg.Workflows.Broadcast, "moderation", s.cfg.Workflows.Moderation)
-	s.app.SetConnectionStats(func() (int, int64) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		n := 0
-		for _, v := range s.guilds {
-			if v.active {
-				n++
-			}
-		}
-		return n, s.link.Reconnects.Load()
-	})
 	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = client.OpenGateway(openCtx)
 	cancel()

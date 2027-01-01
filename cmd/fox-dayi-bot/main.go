@@ -29,7 +29,7 @@ func main() {
 	stagePath := flag.String("stage-hosts", "", "离线迁移工具专用，创建新暂存库")
 	verifyPath := flag.String("verify-stage", "", "离线迁移工具专用，核对暂存库")
 	demo := flag.Bool("demo", false, "在临时库运行完整离线演练")
-	version := flag.Bool("version", false, "查看与 /ping 运行时一致的构建信息")
+	version := flag.Bool("version", false, "查看版本与构建信息")
 	flag.Parse()
 	modes := 0
 	for _, used := range []bool{*demo, *permissions, *check, *stagePath != "", *verifyPath != "", *version} {

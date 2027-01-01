@@ -65,7 +65,6 @@ const (
 	searchPanel
 	deletePanel
 	importPanel
-	statusPanel
 	historyPanel
 	formPanel
 	confirmPanel
@@ -155,7 +154,7 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 	if (s.kind != wikiPanel || parts[2] == "share") && who.tier < config.Trusted {
 		return action{}, denied
 	}
-	if (s.kind == importPanel || s.kind == statusPanel || s.ownerOnly) && who.tier != config.Owner {
+	if (s.kind == importPanel || s.ownerOnly) && who.tier != config.Owner {
 		return action{}, denied
 	}
 	a := action{parts[1], parts[2], index, s}
@@ -183,11 +182,6 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 		case "keepAll", "replaceAll", "manual", "pickOld", "pickNew", "review":
 			valid = s.batch.CanResolve() && index < len(s.decisions)
 		}
-	case statusPanel:
-		if a.operation == "refresh" {
-			a.operation = "status"
-		}
-		valid = a.operation == "status" && index <= 3
 	case formPanel:
 		valid = a.operation == "submit" && s.draft != nil
 	case confirmPanel:

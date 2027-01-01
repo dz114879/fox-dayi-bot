@@ -2,7 +2,6 @@ package ops
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -32,10 +31,14 @@ func TestDailyCountsSurviveRestartAndMidnight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	text := Business(t.Context(), Status{Now: today, DB: db})
-	for _, want := range []string{"今日命令 · 2　异常 · 1", "近 7 天命令 · 3　异常 · 1", PendingRole.String()} {
-		if !strings.Contains(text, want) {
-			t.Fatal(text)
+	for _, tc := range []struct {
+		day  time.Time
+		kind string
+		want int
+	}{{yesterday, "command", 1}, {today, "command", 2}, {today, PendingRole.String(), 1}} {
+		var got int
+		if err := db.QueryRow("SELECT amount FROM daily_operations WHERE day=? AND kind=?", tc.day.In(Beijing).Format(time.DateOnly), tc.kind).Scan(&got); err != nil || got != tc.want {
+			t.Fatal(got, err)
 		}
 	}
 	for name, want := range map[string]Code{"broadcast-check": Broadcast, "delivery_dm_unknown": PendingDelivery, "delete_unknown": PendingVote, "recovery_failed": Recovery, "task_interrupted": Scheduler, "arbitrary": Moderation} {

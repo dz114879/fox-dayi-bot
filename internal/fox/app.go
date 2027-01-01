@@ -28,8 +28,6 @@ type App struct {
 	// Preview drafts have a dedicated table and can never be claimed by a scheduler.
 	PreviewDrafts bool
 	jobs          workflows
-	connection    func() (int, int64)
-	meter         ops.Meter
 	report        func(ops.Code, uint64)
 	ocr           *ocr.Engine
 	fetch         attachment.Fetch
@@ -125,7 +123,7 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 	switch i := e.Interaction.(type) {
 	case discord.ApplicationCommandInteraction:
 		at := a.now()
-		a.meter.Count(at, 1, 0)
+
 		defer a.record(at, nil)
 		if i.Data == nil {
 			return private(ctx, e, expired)
@@ -237,11 +235,6 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 		switch act.operation {
 		case "submit":
 			return private(ctx, e, expired)
-		case "status":
-			read, stop := context.WithTimeout(ctx, 250*time.Millisecond)
-			result := a.statusView(read, act.id, act.page)
-			stop()
-			return updatePanel(ctx, e, result)
 		case "view":
 			if act.panel.kind == confirmPanel {
 				return updatePanel(ctx, e, a.confirmation(act.id, act.panel, act.page))
@@ -384,7 +377,7 @@ func (a *App) SetReporter(f func(ops.Code, uint64)) {
 
 func (a *App) Failure(code ops.Code, id uint64) {
 	at := a.now()
-	a.meter.Count(at, 0, 1)
+
 	a.record(at, &code)
 	if a.report != nil {
 		a.report(code, id)

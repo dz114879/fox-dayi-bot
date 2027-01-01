@@ -19,7 +19,7 @@ func Commands() []discord.ApplicationCommandCreate {
 	}
 	details := []discord.ApplicationCommandOption{host, verdict, stringOption("名称", "站点名称", 80, true), stringOption("说明", "规则说明，修改时留空会清除旧说明", 300, false)}
 	base := []discord.ApplicationCommandCreate{
-		discord.SlashCommandCreate{Name: "ping", Description: "查看运行时长、Gateway 状态与延迟（Owner）"},
+		discord.SlashCommandCreate{Name: "ping", Description: "公开显示延迟、运行时长和版本（答疑组）"},
 		discord.SlashCommandCreate{Name: "问题搜索", Description: "在脑类 Wiki 中查找答案", Options: []discord.ApplicationCommandOption{
 			stringOption("关键词", "输入想查的问题", 200, true),
 			discord.ApplicationCommandOptionBool{Name: "包含作品", Description: "同时搜索作品，默认关闭"},

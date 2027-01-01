@@ -30,7 +30,9 @@ import (
 
 type request struct{ method, path, query, body string }
 type wire struct {
-	Content    string `json:"content"`
+	Flags      int             `json:"flags"`
+	Embeds     []discord.Embed `json:"embeds"`
+	Content    string          `json:"content"`
 	Components []struct {
 		Buttons []struct {
 			Label    string `json:"label"`
@@ -222,7 +224,7 @@ func (h *harness) call(who actorInfo, data object) wire {
 				if !ok || m.AllowedMentions != quiet || h.votePanel != "" {
 					h.t.Fatal("unexpected direct update")
 				}
-			} else if m, ok := data.(discord.MessageCreate); !ok || m.Flags&discord.MessageFlagEphemeral == 0 {
+			} else if m, ok := data.(discord.MessageCreate); !ok || m.Flags&discord.MessageFlagEphemeral == 0 && !strings.HasPrefix(m.Content, "**Pong!**") {
 				h.t.Fatalf("non-private callback %d", typ)
 			}
 			payload, err := json.Marshal(data)
@@ -270,13 +272,13 @@ func expect(t *testing.T, r wire, want string) {
 	}
 }
 
-func TestPrivatePingAndAccess(t *testing.T) {
+func TestPingAndAccess(t *testing.T) {
 	h := setup(t)
-	for _, who := range []actorInfo{trusted, member, {"1", "30", "300", nil}, {"1", "", "", nil}} {
+	for _, who := range []actorInfo{member, {"1", "30", "300", nil}, {"1", "", "", nil}} {
 		expect(t, h.call(who, slash("ping")), denied)
 	}
 	r := h.call(owner, slash("ping"))
-	for _, s := range []string{"Ready", "42 ms", "1h0m0s"} {
+	for _, s := range []string{"Pong!", "42 ms", "0天 1小时 0分钟"} {
 		expect(t, r, s)
 	}
 	expect(t, h.call(member, table("统计")), denied)
