@@ -31,6 +31,9 @@ func workflowsFixture(t *testing.T) (*harness, *sim.Discord) {
 	for _, id := range []sim.ID{1, 2, 3, 44, 45, 46} {
 		d.Members[sim.Pair{Guild: 10, User: id}] = community.Member{Present: true, Roles: []sim.ID{17}, Name: "演练"}
 	}
+	if err := sim.SeedNotices(t.Context(), h.app.store.DB()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.app.attach(t.Context(), d, config.Workflows{Broadcast: true, Moderation: true}, nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +73,7 @@ func (h *harness) openBroadcast(who actorInfo) wire {
 func form(id string, fields ...object) object {
 	for _, field := range fields {
 		if field["custom_id"] == "reason" {
-			fields = append(fields, pick("weight", "1"))
+			fields = append(fields, pick("weight", "1"), pick("essay", "auto"))
 			break
 		}
 	}

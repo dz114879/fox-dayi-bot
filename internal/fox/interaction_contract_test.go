@@ -3,8 +3,6 @@ package fox
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +10,6 @@ import (
 	"github.com/disgoorg/disgo/discord"
 
 	"fox-dayi-bot/internal/ocr"
-	"fox-dayi-bot/templates"
 )
 
 // Check the actual disgo payload, including the custom serializer used only in modals.
@@ -39,7 +36,7 @@ func TestPenaltyModalWireAndRejectedSubmissions(t *testing.T) {
 		if err := json.Unmarshal([]byte(h.formJSON), &modal); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"reason", "custom", "weight"}
+		want := []string{"reason", "custom", "essay", "weight"}
 		if name == "预约送走" {
 			want = append(want, "delay")
 		}
@@ -53,7 +50,7 @@ func TestPenaltyModalWireAndRejectedSubmissions(t *testing.T) {
 			}
 		}
 		m := modal.Components[0].Component
-		options := map[string]string{"third": "违规第三方", "cloud": "付费云酒馆", "flush": "劝冲水", "custom": "自定义"}
+		options := map[string]string{"third": "违规第三方", "cloud": "付费云酒馆", "flush": "劝冲水", "plug": "假插头", "custom": "自定义"}
 		if m.Type != 3 || m.Min != 1 || m.Max != 1 || len(m.Options) != len(options) {
 			t.Fatal(h.formJSON)
 		}
@@ -83,73 +80,25 @@ func TestPenaltyModalWireAndRejectedSubmissions(t *testing.T) {
 	}
 }
 
-func TestPenaltyReasonRoutesExternalNotices(t *testing.T) {
-	dir := t.TempDir()
-	if !strings.HasPrefix(dir, filepath.Clean(os.TempDir())+string(os.PathSeparator)) {
-		t.Fatal("test fixtures must stay in the temporary directory")
-	}
-	write := func(name, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
-			t.Fatal(err)
+func TestIndependentEssayChoice(t *testing.T) {
+	for _, tc := range []struct{ key, essay, reason, body string }{{"plug", "auto", "假插头", "第三方 API"}, {"custom", "flush", "手填", "劝冲水"}, {"cloud", "third", "付费云酒馆", "第三方 API"}, {"custom", "auto", "手填", "第三方 API"}} {
+		h, d := workflowsFixture(t)
+		h.call(trusted, targetMessage("愉悦送走", "44", false))
+		r := h.call(trusted, rawForm(h.form.CustomID, choice(tc.key), input("custom", " 手填 "), pick("essay", tc.essay), pick("weight", "2")))
+		expect(t, r, "原因 · "+tc.reason)
+		expect(t, r, "私信小作文 · "+tc.body)
+		if len(d.Sent) != 0 {
+			t.Fatal(d.Sent)
 		}
-	}
-	for _, key := range []string{"third", "cloud", "flush", "custom"} {
-		write("dm-"+key+".txt", "私信-"+key+" {{.Reason}} {{.Target}} {{.Actor}} {{.Time}} {{.Impact}}")
-		// A stray public-custom must not turn into an explanation for free-form reasons.
-		write("public-"+key+".txt", "说明-"+key)
-	}
-	for key, reason := range map[string]string{"third": "违规第三方", "cloud": "付费云酒馆", "flush": "劝冲水", "custom": "单独写的原因"} {
-		t.Run(key, func(t *testing.T) {
-			h, d := workflowsFixture(t)
-			set, err := templates.Load(dir)
-			if err != nil {
-				t.Fatal(err)
+		expect(t, h.call(trusted, click(r.button("确认执行"))), "有效 2 次")
+		found := false
+		for _, m := range d.Sent {
+			if m.Kind == "dm" {
+				found = strings.Contains(m.Text, tc.body+"演练正文")
 			}
-			h.app.jobs.mod.Templates = set
-			h.call(trusted, targetMessage("愉悦送走", "44", false))
-			r := h.call(trusted, form(h.form.CustomID, choice(key), input("custom", "  单独写的原因  ")))
-			expect(t, r, "原因 · "+reason)
-			if len(d.Changes) != 0 || len(d.Sent) != 0 {
-				t.Fatal("pre-confirmation write")
-			}
-			expect(t, h.call(trusted, click(r.button("确认执行"))), "有效 1 次")
-			var dm, public int
-			for _, delivery := range d.Sent {
-				switch delivery.Kind {
-				case "dm":
-					dm++
-					if delivery.User != 44 || !strings.HasPrefix(delivery.Text, "私信-"+key+" "+reason+" 模拟成员 (44)") || !strings.Contains(delivery.Text, "10 / 17") {
-						t.Fatal(delivery)
-					}
-				case "public":
-					public++
-					end := "原因 " + reason
-					if key != "custom" {
-						end += "\n说明-" + key
-					}
-					if delivery.Channel != 100 || !strings.HasSuffix(delivery.Text, end) {
-						t.Fatal(delivery)
-					}
-				}
-			}
-			if public != 1 || dm != 1 || len(d.Changes) != 1 {
-				t.Fatal(d.Sent, d.Changes)
-			}
-		})
-	}
-	write("dm-cloud.txt", `{{.Reason}} {{.Target}} {{.Actor}} {{.Time}} {{printf "%q" .Impact}}`)
-	if _, err := templates.Load(dir); err != nil {
-		t.Fatal("quoted impact", err)
-	}
-	for _, invalid := range []string{
-		"缺少模板变量",
-		"{{.Reason}} {{.Target}} {{.Actor}} {{.Time}} {{/* .Impact */}}",
-		"{{.Reason}} {{.Target}} {{.Actor}} {{.Time}} {{if false}}{{.Impact}}{{end}}",
-	} {
-		write("dm-cloud.txt", invalid)
-		if _, err := templates.Load(dir); err == nil || !strings.Contains(err.Error(), "dm-cloud.txt") {
-			t.Fatal("invalid external template was not identified", err)
+		}
+		if !found {
+			t.Fatal(d.Sent)
 		}
 	}
 }

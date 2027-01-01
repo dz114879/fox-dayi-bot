@@ -69,6 +69,7 @@ func (f *fixture) open() {
 	}
 	db, err := storage.Open(f.ctx, f.path)
 	must(f.t, err)
+	must(f.t, sim.SeedNotices(f.ctx, db))
 	f.Engine, err = New(db, f.cfg, f.d)
 	must(f.t, err)
 	f.Now = func() time.Time { return f.now }

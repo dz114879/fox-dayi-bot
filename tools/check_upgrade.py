@@ -16,14 +16,14 @@ import tempfile
 
 
 APP_ID = 0x464F5832
-CURRENT = 5
-SUPPORTED = "Go 结构 1～5"
+CURRENT = 6
+SUPPORTED = "Go 结构 1～6"
 V1 = {"hosts", "host_audit"}
 V2 = V1 | {"broadcast_allow", "broadcasts", "broadcast_runs", "cases", "target_locks",
            "case_results", "role_actions", "case_audit", "evidence", "votes", "ballots",
            "deliveries", "sqlite_sequence"}
 V3 = V2 | {"daily_operations"}
-TABLES = {1: V1, 2: V2, 3: V3, 4: V3, 5: V3}
+TABLES = {1: V1, 2: V2, 3: V3, 4: V3, 5: V3, 6: V3 | {"notice_settings"}}
 DRAFTS = "preview_broadcast_drafts"
 
 
@@ -80,6 +80,8 @@ def schema(db):
         expected = [("management_guild", "TEXT", 0, None, 0, 0)]
         if version >= 5:
             expected.append(("weight", "INTEGER", 1, "1", 0, 0))
+        if version >= 6:
+            expected.append(("notice", "TEXT", 0, None, 0, 0))
         if fields[-len(expected):] != expected:
             raise Problem("处罚记录的管理服务器字段与版本记录不一致。")
     if db.execute("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') LIMIT 1").fetchone():
@@ -119,6 +121,9 @@ def compare(before, after, version, drafts):
         if version < 5 and table == "cases":
             expected.append(("weight", "INTEGER", 0))
             suffix += (1,)
+        if version < 6 and table == "cases":
+            expected.append(("notice", "TEXT", 0))
+            suffix += (None,)
         if columns(after, table) != expected:
             raise Problem(f"{table} 的字段出现计划外变化。")
         order = [str(i) for i, col in enumerate(original, 1) if col[2]]

@@ -28,9 +28,12 @@ var management string
 //go:embed 005.sql
 var weighting string
 
+//go:embed 006.sql
+var notices string
+
 const (
 	applicationID = 0x464F5832
-	schemaVersion = 5
+	schemaVersion = 6
 )
 
 // ReadOnly verifies the current schema markers without opening an upgrade
@@ -135,11 +138,17 @@ func initialize(ctx context.Context, db *sql.DB) error {
 			return errors.New("SQLite 计次升级失败，事务已撤销")
 		}
 	}
+	if version < 6 {
+		if _, err = tx.ExecContext(ctx, notices); err != nil {
+			return errors.New("SQLite 文案升级失败，事务已撤销")
+		}
+	}
 	for _, q := range []string{
+		"SELECT id,revision,document FROM notice_settings",
 		"SELECT id,revision,due_ms,author,status FROM broadcasts",
 		"SELECT guild,channel FROM broadcast_allow",
 		"SELECT id,status,job FROM broadcast_runs",
-		"SELECT id,user_id,actor,serial,phase,effective,scopes,due_ms,management_guild,weight FROM cases",
+		"SELECT id,user_id,actor,serial,phase,effective,scopes,due_ms,management_guild,weight,notice FROM cases",
 		"SELECT user_id,case_id FROM target_locks",
 		"SELECT case_id,op,role_id,state FROM role_actions",
 		"SELECT case_id,op,summary FROM case_results",

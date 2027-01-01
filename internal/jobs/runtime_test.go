@@ -44,6 +44,9 @@ func sharedClock(t *testing.T, simultaneous bool) {
 		t.Fatal(err)
 	}
 	var recovered atomic.Int64
+	if err := sim.SeedNotices(ctx, db); err != nil {
+		t.Fatal(err)
+	}
 	job, err := Open(ctx, db, cfg, bot, now, func(code string, _ int64) {
 		if code == "delivery_unknown" {
 			recovered.Add(1)

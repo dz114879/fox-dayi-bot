@@ -49,6 +49,9 @@ func (s *session) open() error {
 	if s.store, err = catalog.Open(s.ctx, s.path); err != nil {
 		return err
 	}
+	if err := sim.SeedNotices(s.ctx, s.store.DB()); err != nil {
+		return err
+	}
 	runtime, err := jobs.Open(s.ctx, s.store.DB(), s.cfg, s.d, func() time.Time { return s.at }, func(string, int64) { s.alerts++ })
 	if err != nil {
 		return err

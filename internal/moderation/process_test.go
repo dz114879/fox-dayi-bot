@@ -30,6 +30,7 @@ func TestAbruptProcessRecovery(t *testing.T) {
 		for _, ch := range []ID{71, 73, 74} {
 			d.Channels[ch] = community.Channel{ID: ch, Guild: 1}
 		}
+		must(t, sim.SeedNotices(ctx, db))
 		e, err := New(db, cfg, d)
 		must(t, err)
 		return e, d

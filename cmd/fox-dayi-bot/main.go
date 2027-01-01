@@ -30,14 +30,16 @@ func main() {
 	verifyPath := flag.String("verify-stage", "", "离线迁移工具专用，核对暂存库")
 	demo := flag.Bool("demo", false, "在临时库运行完整离线演练")
 	version := flag.Bool("version", false, "查看版本与构建信息")
+	seed := flag.String("notice-file", "", "离线预览整理后的 JSON 文案")
+	confirm := flag.Bool("init-notices", false, "与 -notice-file 同用，确认一次性导入")
 	flag.Parse()
 	modes := 0
-	for _, used := range []bool{*demo, *permissions, *check, *stagePath != "", *verifyPath != "", *version} {
+	for _, used := range []bool{*seed != "", *demo, *permissions, *check, *stagePath != "", *verifyPath != "", *version} {
 		if used {
 			modes++
 		}
 	}
-	if flag.NArg() != 0 || modes > 1 {
+	if *confirm && *seed == "" || flag.NArg() != 0 || modes > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -47,6 +49,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *seed != "" {
+		if err := initializeNotices(ctx, *path, *seed, *confirm); err != nil {
+			slog.Error("文案校验失败", "reason", err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	if *permissions {
 		if err := permissionCheck(ctx, *path, os.Getenv("DISCORD_BOT_TOKEN")); err != nil {
 			slog.Error("权限检查未通过", "reason", err.Error())
@@ -103,9 +112,6 @@ func run(ctx context.Context, path string, check bool, token string, start conne
 	if err != nil {
 		return err
 	}
-	if _, err := templates.Load(cfg.Templates); err != nil {
-		return err
-	}
 	if cfg.OCR.Enabled {
 		if _, err := exec.LookPath(cfg.OCR.Executable); err != nil {
 			return errors.New("请检查 ocr.executable 或关闭 OCR")
@@ -121,6 +127,11 @@ func run(ctx context.Context, path string, check bool, token string, start conne
 		return err
 	}
 	defer store.Close()
+	if cfg.Workflows.Moderation {
+		if err := templates.Ready(ctx, store.DB()); err != nil {
+			return err
+		}
+	}
 	good, bad, err := store.Counts(ctx)
 	if err != nil {
 		return errors.New("SQLite 速查表读取失败")

@@ -10,7 +10,6 @@ import (
 
 	"fox-dayi-bot/internal/community"
 	"fox-dayi-bot/internal/storage"
-	"fox-dayi-bot/templates"
 )
 
 func stamp(ms int64) string {
@@ -37,16 +36,6 @@ func PhaseText(phase string) string {
 		return phase
 	}
 	return label
-}
-
-func (r Report) noticeFields() templates.Fields {
-	var impact []string
-	for _, a := range r.Actions {
-		if a.Op == "remove" && a.State == "done" {
-			impact = append(impact, fmt.Sprintf("%d / %d", a.Guild, a.Role))
-		}
-	}
-	return templates.Fields{Target: fmt.Sprintf("%s (%d)", r.Source.Name, r.Source.Author), Actor: fmt.Sprintf("%s (%d)", r.ActorName, r.Actor), Time: stamp(r.UpdatedMS), Reason: r.Reason, Impact: strings.Join(impact, "\n")}
 }
 
 // Report only delivery status to the creator. Remote message IDs, links to
@@ -120,11 +109,7 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 			return d, "目标成员已变化", nil
 		}
 		d.User = to
-		text, err := e.Templates.Render(r.ReasonKey, r.noticeFields())
-		if err != nil {
-			return d, "私信模板渲染失败", nil
-		}
-		d.Text = text
+		d.Text = r.Notice.Body + "\n\n" + r.Notice.Verify + "\n\n" + r.Notice.Appeal
 		return d, "", nil
 	case strings.HasPrefix(k, "receipt_"):
 		// Earlier deliveries in this batch have now written their outcomes.
@@ -144,12 +129,12 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 		if to != r.Source.Channel {
 			return d, "原频道已变化", nil
 		}
-		f := r.noticeFields()
-		d.Channel, d.Title = to, "社区管理通知"
-		d.Text = fmt.Sprintf("目标 %s\n执行者 %s\n原因 %s", f.Target, f.Actor, r.Reason)
-		if extra := e.Templates.Explanation(r.ReasonKey); extra != "" {
-			d.Text += "\n" + extra
+		d.Channel = to
+		booking := int64(0)
+		if r.Mode == Appointment {
+			booking = r.ID
 		}
+		d.Text = r.Notice.Announcement(r.Source.Author.String(), r.Actor.String(), r.Weight, r.Count, booking)
 		return d, "", nil
 	}
 

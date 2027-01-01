@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"fox-dayi-bot/internal/community"
 	"fox-dayi-bot/internal/config"
@@ -43,11 +42,11 @@ var (
 )
 
 type Engine struct {
-	Guilds    schedule.Guilds
-	DB        *sql.DB
-	Config    *config.Config
-	Platform  community.Platform
-	Templates *templates.Set
+	Guilds   schedule.Guilds
+	DB       *sql.DB
+	Config   *config.Config
+	Platform community.Platform
+
 	Now       func() time.Time
 	Wake      func()
 	WakeQueue func()
@@ -56,17 +55,20 @@ type Engine struct {
 }
 
 func New(db *sql.DB, c *config.Config, p community.Platform) (*Engine, error) {
-	t, err := templates.Load(c.Templates)
+	err := templates.Ready(context.Background(), db)
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{DB: db, Config: c, Platform: p, Templates: t, Now: time.Now, Wake: func() {}, Alert: func(string, int64) {}}, nil
+	return &Engine{DB: db, Config: c, Platform: p, Now: time.Now, Wake: func() {}, Alert: func(string, int64) {}}, nil
 }
 func (e *Engine) journal() community.Journal {
 	return community.Journal{DB: e.DB, Sender: e.Platform, Now: e.Now}
 }
 
 type Request struct {
+	Revision          int64
+	Essay             string
+	Choice            templates.Snapshot
 	Weight            int
 	Nonce             string // ID of the original interaction, stable through confirmation
 	Actor             Principal
@@ -77,6 +79,7 @@ type Request struct {
 	Delay             string
 }
 type Case struct {
+	Notice                              templates.Snapshot
 	Weight                              int
 	ID                                  int64
 	Source                              community.Message
@@ -129,21 +132,6 @@ func Delay(s string) (time.Duration, error) {
 	}
 	return 0, errors.New("延迟请填 1m～120m、1h 或 2h")
 }
-func Reason(key, custom string) (string, error) {
-	switch key {
-	case "third":
-		return "违规第三方", nil
-	case "cloud":
-		return "付费云酒馆", nil
-	case "flush":
-		return "劝冲水", nil
-	case "custom":
-		if v := strings.TrimSpace(custom); v != "" && utf8.RuneCountInString(v) <= 500 {
-			return v, nil
-		}
-	}
-	return "", community.ErrInvalid
-}
 
 // A new assignment cannot authorize writes to a different guild for an old case.
 func (c Case) Management(cfg *config.Config) config.Guild {
@@ -154,7 +142,7 @@ func (c Case) Management(cfg *config.Config) config.Guild {
 	return host
 }
 
-func (e *Engine) prepare(r Request) (Case, error) {
+func (e *Engine) prepare(ctx context.Context, r Request) (Case, error) {
 	var c Case
 	s, p := r.Source, r.Actor
 	if p.Tier(e.Config) < config.Trusted || s.Guild != p.Guild {
@@ -169,12 +157,22 @@ func (e *Engine) prepare(r Request) (Case, error) {
 	if r.Weight != 1 && r.Weight != 2 {
 		return c, community.ErrInvalid
 	}
-	reason, err := Reason(r.ReasonKey, r.Custom)
+	cfg, err := templates.Load(ctx, e.DB)
 	if err != nil {
 		return c, err
 	}
+	if r.Essay == "" {
+		r.Essay = "auto"
+	}
+	choice, err := cfg.Resolve(r.ReasonKey, r.Custom, r.Essay)
+	if err != nil {
+		return c, community.ErrInvalid
+	}
+	if r.Revision != 0 && (cfg.Revision != r.Revision || r.Choice != choice) {
+		return c, storage.ErrChanged
+	}
 	now := e.Now()
-	c = Case{Weight: r.Weight, Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: reason, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
+	c = Case{Weight: r.Weight, Source: s, Actor: p.User, ActorName: p.Name, Mode: r.Mode, Reason: choice.Reason, Notice: choice, ReasonKey: r.ReasonKey, Scopes: community.Scopes(e.Config, p.Guild), Phase: "executing", CreatedMS: now.UnixMilli(), Origin: "local"}
 	c.ManagementGuild, _ = e.Config.Management(s.Guild)
 	if c.ManagementGuild == 0 {
 		return Case{}, community.ErrDenied
@@ -211,7 +209,7 @@ func release(ctx context.Context, tx *sql.Tx, c Case) error {
 	return storage.One(tx.ExecContext(ctx, "DELETE FROM target_locks WHERE user_id=? AND case_id=?", c.Source.Author.String(), c.ID))
 }
 func (e *Engine) Start(ctx context.Context, r Request) (Report, error) {
-	c, err := e.prepare(r)
+	c, err := e.prepare(ctx, r)
 	if err != nil {
 		return Report{}, err
 	}
@@ -219,10 +217,23 @@ func (e *Engine) Start(ctx context.Context, r Request) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	raw, err := json.Marshal(c.Notice)
+	if err != nil {
+		return Report{}, err
+	}
 	s := c.Source
 	err = storage.Write(ctx, e.DB, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO cases(user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,created_ms,due_ms,updated_ms,request_id,management_guild,weight)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`, s.Author.String(), s.Name, c.Actor.String(), c.ActorName, s.Guild.String(), s.Channel.String(), s.ID.String(), string(c.Mode), c.Reason, c.ReasonKey, string(scopes), c.Phase, c.CreatedMS, c.DueMS, c.CreatedMS, r.Nonce, c.ManagementGuild.String(), c.Weight)
+		if r.Revision != 0 {
+			var rev int64
+			if err := tx.QueryRowContext(ctx, "SELECT revision FROM notice_settings WHERE id=1").Scan(&rev); err != nil {
+				return err
+			}
+			if rev != r.Revision {
+				return storage.ErrChanged
+			}
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO cases(user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,created_ms,due_ms,updated_ms,request_id,management_guild,weight,notice)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`, s.Author.String(), s.Name, c.Actor.String(), c.ActorName, s.Guild.String(), s.Channel.String(), s.ID.String(), string(c.Mode), c.Reason, c.ReasonKey, string(scopes), c.Phase, c.CreatedMS, c.DueMS, c.CreatedMS, r.Nonce, c.ManagementGuild.String(), c.Weight, string(raw))
 		if err != nil {
 			return err
 		}
@@ -261,7 +272,7 @@ func (e *Engine) Start(ctx context.Context, r Request) (Report, error) {
 	return report, errors.Join(err, readErr)
 }
 
-const columns = `weight,id,user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,effective,serial,created_ms,due_ms,updated_ms,source,reversal,revoker,coalesce(management_guild,guild),
+const columns = `coalesce(notice,'{}'),weight,id,user_id,user_name,actor,actor_name,guild,channel,message,mode,reason,reason_key,scopes,phase,effective,serial,created_ms,due_ms,updated_ms,source,reversal,revoker,coalesce(management_guild,guild),
  CASE WHEN mode='legacy' AND json_valid(legacy) THEN coalesce(json_extract(legacy,'$.original_message_link'),'') ELSE '' END`
 const actionColumns = `id,case_id,op,guild,role_id,state,detail,changed_ms,attempt`
 
@@ -273,9 +284,12 @@ type scanner interface{ Scan(...any) error }
 
 func scanCase(s scanner) (Case, error) {
 	var c Case
-	var scopes string
-	err := s.Scan(&c.Weight, &c.ID, &c.Source.Author, &c.Source.Name, &c.Actor, &c.ActorName, &c.Source.Guild, &c.Source.Channel, &c.Source.ID, &c.Mode, &c.Reason, &c.ReasonKey, &scopes, &c.Phase, &c.Effective, &c.Serial, &c.CreatedMS, &c.DueMS, &c.UpdatedMS, &c.Origin, &c.Reversal, &c.Revoker, &c.ManagementGuild, &c.LegacyMessageLink)
+	var scopes, raw string
+	err := s.Scan(&raw, &c.Weight, &c.ID, &c.Source.Author, &c.Source.Name, &c.Actor, &c.ActorName, &c.Source.Guild, &c.Source.Channel, &c.Source.ID, &c.Mode, &c.Reason, &c.ReasonKey, &scopes, &c.Phase, &c.Effective, &c.Serial, &c.CreatedMS, &c.DueMS, &c.UpdatedMS, &c.Origin, &c.Reversal, &c.Revoker, &c.ManagementGuild, &c.LegacyMessageLink)
 	if err == nil {
+		if err = json.Unmarshal([]byte(raw), &c.Notice); err != nil {
+			return c, err
+		}
 		err = json.Unmarshal([]byte(scopes), &c.Scopes)
 	}
 	return c, err

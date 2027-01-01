@@ -17,6 +17,7 @@ import (
 	"fox-dayi-bot/internal/discordapi"
 	"fox-dayi-bot/internal/moderation"
 	"fox-dayi-bot/internal/view"
+	"fox-dayi-bot/templates"
 )
 
 type draft struct {
@@ -127,16 +128,28 @@ func (a *App) modal(ctx context.Context, e *events.InteractionCreate, who caller
 	return err
 }
 func (a *App) penaltyForm(ctx context.Context, e *events.InteractionCreate, who caller, d draft) error {
-	reasons := discord.NewStringSelectMenu("reason", "请选择原因",
-		discord.NewStringSelectMenuOption("违规第三方", "third").WithDefault(true),
-		discord.NewStringSelectMenuOption("付费云酒馆", "cloud"),
-		discord.NewStringSelectMenuOption("劝冲水", "flush"),
-		discord.NewStringSelectMenuOption("自定义", "custom")).WithRequired(true).WithMinValues(1).WithMaxValues(1)
+	cfg, err := templates.Load(ctx, a.jobs.mod.DB)
+	if err != nil {
+		return private(ctx, e, "处罚文案不可用，请先完成初始化。")
+	}
+	d.request.Revision = cfg.Revision
+	reasons := discord.NewStringSelectMenu("reason", "请选择原因").WithRequired(true).WithMinValues(1).WithMaxValues(1)
+	for _, r := range cfg.Reasons {
+		if !r.Disabled {
+			reasons.Options = append(reasons.Options, discord.NewStringSelectMenuOption(r.Name, r.ID).WithDefault(r.ID == cfg.Default))
+		}
+	}
+	essays := discord.NewStringSelectMenu("essay", "请选择小作文", discord.NewStringSelectMenuOption("自动匹配处罚原因", "auto").WithDefault(true)).WithRequired(true).WithMinValues(1).WithMaxValues(1)
+	for _, t := range cfg.Essays {
+		if !t.Disabled {
+			essays.Options = append(essays.Options, discord.NewStringSelectMenuOption(t.Name, t.ID))
+		}
+	}
 	name := map[moderation.Mode]string{moderation.Normal: "愉悦送走", moderation.Remote: "远距送走", moderation.Appointment: "预约送走"}[d.request.Mode]
 	m := discord.NewModalCreate("", name+" · "+a.jobs.label("punish")).
-		AddLabel("处理原因", modalMenu{reasons}).
+		AddLabel("处罚原因", modalMenu{reasons}).
 		AddLabel("自定义原因（选择自定义时填写）", discord.NewParagraphTextInput("custom").WithRequired(false).WithMaxLength(500)).
-		AddLabel("计作", modalMenu{discord.NewStringSelectMenu("weight", "选择计次", discord.NewStringSelectMenuOption("1 次", "1").WithDefault(true), discord.NewStringSelectMenuOption("2 次", "2")).WithRequired(true).WithMinValues(1).WithMaxValues(1)})
+		AddLabel("私信小作文", modalMenu{essays}).AddLabel("计作", modalMenu{discord.NewStringSelectMenu("weight", "选择计次", discord.NewStringSelectMenuOption("1 次", "1").WithDefault(true), discord.NewStringSelectMenuOption("2 次", "2")).WithRequired(true).WithMinValues(1).WithMaxValues(1)})
 	if d.request.Mode == moderation.Appointment {
 		m = m.AddLabel("延迟时间", discord.NewShortTextInput("delay").WithRequired(true).WithPlaceholder("1m～120m，或 1h、2h").WithMaxLength(4))
 	}
@@ -219,8 +232,18 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 	d.request.ReasonKey = choices[0]
 	d.request.Custom = data.Text("custom")
 	d.request.Actor = p
-	if _, err := moderation.Reason(d.request.ReasonKey, d.request.Custom); err != nil {
-		return plain("请选择预设原因，或为自定义处理填写原因。")
+	essays := data.StringValues("essay")
+	if len(essays) != 1 {
+		return plain("请选择一篇小作文或自动匹配。")
+	}
+	d.request.Essay = essays[0]
+	cfg, err := templates.Load(ctx, a.jobs.mod.DB)
+	if err != nil || cfg.Revision != d.request.Revision {
+		return plain("文案已变化或不可用，请重新打开表单。")
+	}
+	d.request.Choice, err = cfg.Resolve(d.request.ReasonKey, d.request.Custom, d.request.Essay)
+	if err != nil {
+		return plain("请选择有效的原因和正文：" + err.Error())
 	}
 	if d.request.Mode == moderation.Appointment {
 		d.request.Delay = strings.TrimSpace(data.Text("delay"))
@@ -242,9 +265,9 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 	return a.perform(ctx, who, p, d)
 }
 func (a *App) plan(r moderation.Request) string {
-	reason, _ := moderation.Reason(r.ReasonKey, r.Custom)
+	reason := r.Choice.Reason
 	var text strings.Builder
-	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n计作 · %d 次\n来源 · %s", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Weight, r.Source.Link())
+	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n私信小作文 · %s\n计作 · %d 次\n来源 · %s", nameID(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Choice.Name, r.Weight, r.Source.Link())
 	if r.Delay != "" {
 		fmt.Fprintf(&text, "\n预约延迟 · %s", r.Delay)
 	}
