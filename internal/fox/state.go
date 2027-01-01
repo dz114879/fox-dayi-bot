@@ -72,8 +72,8 @@ const (
 	detailsPanel
 	casesPanel
 	recordPanel
-	cancelPanel
 	settingsPanel
+	linkedPanel
 )
 
 const (
@@ -96,6 +96,7 @@ type panel struct {
 	batch     *catalog.Plan
 	decisions []byte
 	title     string
+	cancel    int64
 }
 
 type panels struct {
@@ -189,15 +190,18 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 		valid = a.operation == "submit" && s.draft != nil
 	case confirmPanel:
 		valid = s.draft != nil && (a.operation == "confirm" ||
-			a.operation == "view" && (s.draft.kind == "recallJob" || s.draft.kind == "punish" || s.draft.kind == "revoke") && index < len(s.pages))
-	case cancelPanel:
-		valid = s.draft != nil && a.operation == "cancelOne" && index == 0
+			a.operation == "view" && len(s.pages) > 1 && index < len(s.pages) &&
+				(s.draft.kind == "recallJob" || s.draft.kind == "punish" || s.draft.kind == "revoke" || s.draft.kind == "cancelAll"))
+	case linkedPanel:
+		valid = s.draft != nil && s.draft.linked && a.operation == "linkForm" && index == 0
 	case settingsPanel:
 		valid = s.draft != nil && s.draft.settings != nil && a.operation == "cfg" && index < len(s.draft.settings.buttons)
 	case casesPanel:
 		valid = s.draft != nil && (a.operation == "reload" || (a.operation == "history" && index <= s.draft.last) || (a.operation == "filter" && index < len(s.draft.filters)) || (a.operation == "record" && index < len(s.draft.selections)))
 	case recordPanel:
-		valid = s.draft != nil && (a.operation == "detailPage" && index < len(s.pages) || a.operation == "returnList" && s.draft.kind != "")
+		valid = s.draft != nil && (a.operation == "detailPage" && len(s.pages) > 1 && index < len(s.pages) ||
+			a.operation == "returnList" && s.draft.kind != "" ||
+			a.operation == "cancelOne" && s.cancel != 0 && index == 0)
 	case broadcastPanel:
 		if s.draft == nil {
 			return action{}, expired

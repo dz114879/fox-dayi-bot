@@ -55,8 +55,7 @@ type Engine struct {
 }
 
 func New(db *sql.DB, c *config.Config, p community.Platform) (*Engine, error) {
-	err := templates.Ready(context.Background(), db)
-	if err != nil {
+	if err := Ready(context.Background(), db); err != nil {
 		return nil, err
 	}
 	return &Engine{DB: db, Config: c, Platform: p, Now: time.Now, Wake: func() {}, Alert: func(string, int64) {}}, nil
@@ -157,7 +156,7 @@ func (e *Engine) prepare(ctx context.Context, r Request) (Case, error) {
 	if r.Weight != 1 && r.Weight != 2 {
 		return c, community.ErrInvalid
 	}
-	cfg, err := templates.Load(ctx, e.DB)
+	cfg, err := e.NoticeCatalog(ctx)
 	if err != nil {
 		return c, err
 	}

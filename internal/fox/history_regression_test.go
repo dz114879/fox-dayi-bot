@@ -112,7 +112,7 @@ func TestCancellationWarnsAboutUnlocatedEvidence(t *testing.T) {
 	r := h.call(trusted, subCommand("快速处罚", "取消预约", str("编号", "1")))
 	canceled := h.call(trusted, click(r.button("确认执行")))
 	expect(t, canceled, "已取消")
-	expect(t, canceled, "原生快照 · 频道 115")
+	expect(t, canceled, "原生快照 · 频道 <#115>")
 	expect(t, canceled, "可能残留")
 	if strings.Contains(canceled.Content, "https://") {
 		t.Fatal(canceled.Content)

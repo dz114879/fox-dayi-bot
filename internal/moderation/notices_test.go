@@ -1,6 +1,7 @@
 package moderation
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -44,6 +45,31 @@ func TestNoticeChangeDuringBooking(t *testing.T) {
 	check(t, strings.Contains(dm[0].Text, "第三方 API演练正文") && strings.Contains(dm[0].Text, "模拟重新验证指引") && !strings.Contains(pub[0].Text, "专属") && strings.Contains(pub[0].Text, "预约编号：#1"), dm[0], pub[0])
 	check(t, strings.Contains(dm[1].Text, "新正文") && strings.Contains(pub[1].Text, "改名") && strings.Contains(pub[1].Text, "专属\n\n公告"), dm[1], pub[1])
 }
+
+type noticeLogPlatform struct{ community.Platform }
+
+func (noticeLogPlatform) Labels(_ context.Context, guild ID) map[ID]string {
+	return map[ID]string{guild: "甲服"}
+}
+
+func TestNoticeLogSourceAndInterruptedCleanup(t *testing.T) {
+	f := setup(t)
+	f.Platform = noticeLogPlatform{f.d}
+	c, err := f.NoticeCatalog(f.ctx)
+	must(t, err)
+	c.Public = "新的说明"
+	f.sql(`CREATE TEMP TRIGGER fail_cleanup BEFORE UPDATE OF payload ON notice_audit
+		BEGIN SELECT RAISE(ABORT,'cleanup failed'); END`)
+	msg, err := f.SaveNotices(f.ctx, trusted, c, NoticeChange{Action: "编辑", Object: "公开说明"})
+	check(t, err != nil && strings.Contains(err.Error(), "cleanup failed"), err)
+	check(t, strings.Contains(msg, "已保存") && strings.Contains(msg, "#2") && !strings.Contains(msg, "未送达"), msg)
+	logs := f.sent("notice_log")
+	check(t, len(logs) == 2 && strings.Contains(logs[0].Text, "来源服 甲服"), logs)
+	f.sql(`DROP TRIGGER fail_cleanup`)
+	must(t, f.ResumePending(f.ctx))
+	check(t, len(f.sent("notice_log")) == 2 && f.count("SELECT count(*) FROM notice_audit WHERE payload IS NULL") == 1, "cleanup resent a confirmed log")
+}
+
 func TestNoticeAuditRestart(t *testing.T) {
 	f := setup(t)
 	c, err := templates.Load(f.ctx, f.DB)
@@ -96,7 +122,9 @@ func TestDirectResumeBetweenParts(t *testing.T) {
 	f.restart()
 	must(t, f.ResumePending(f.ctx))
 	for i, want := range parts {
-		sent := f.sent(dmKind(i + 1))
+		kind, ok := community.DMPartKind(i + 1)
+		check(t, ok, i)
+		sent := f.sent(kind)
 		check(t, len(sent) == 1 && sent[0].Text == want, i, sent)
 	}
 }

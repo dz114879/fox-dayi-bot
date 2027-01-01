@@ -30,8 +30,8 @@ func outcomeText(state community.Outcome) string {
 }
 
 func kindText(kind string) string {
-	if strings.HasPrefix(kind, "dm_") {
-		return "成员私信 · 第 " + strings.TrimLeft(kind[3:], "0") + " 段"
+	if part, ok := community.DMPart(kind); ok && part > 1 {
+		return fmt.Sprintf("成员私信 · 第 %d 段", part)
 	}
 	names := map[string]string{
 		"appointment": "预约公告", "snapshot": "原生快照", "card": "管理卡片", "dm": "成员私信", "public": "原频道公告", "vote": "投票面板", "edit_vote": "投票结果更新",
@@ -64,19 +64,19 @@ func deliveryLine(c moderation.Case, d community.Result, links bool) string {
 	if d.Detail != "" {
 		label += " · " + view.Text(d.Detail, 160)
 	}
-	if strings.HasPrefix(d.Kind, "dm_") {
+	if part, ok := community.DMPart(d.Kind); ok && part > 1 {
 		return label
 	}
 	switch d.Kind {
 	case "dm":
-		return label + " · 接收人 " + d.Target.String()
+		return label + " · 接收人 " + caseUser(c, d.Target)
 	case "delete_original":
-		return label + " · 原消息 " + d.Target.String()
+		return label + " · 原消息 #" + d.Target.String()
 	}
 	if strings.HasPrefix(d.Kind, "receipt_") {
-		return label + " · 创建者 " + d.Target.String()
+		return label + " · 创建者 " + caseUser(c, d.Target)
 	}
-	label += fmt.Sprintf(" · 频道 %d", d.Target)
+	label += " · 频道 " + channelRef(d.Target)
 	if links && !strings.HasPrefix(d.Kind, "clear_") {
 		guild := c.ManagementGuild
 		if d.Kind == "public" || d.Kind == "appointment" {
@@ -107,6 +107,9 @@ func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal,
 	info, err := a.jobs.mod.Inspect(ctx, p, id)
 	if err != nil {
 		return workflowError(err)
+	}
+	if len(info.Notice.Labels) == 0 && len(info.Results)+len(info.Actions) > 0 {
+		info.Notice.Labels = a.jobs.mod.DisplayNames(ctx, info.Source.Guild)
 	}
 	blocks := []view.Block{{Body: caseLine(info.Case)}}
 	add := func(section, body string) { blocks = append(blocks, view.Block{Section: section, Body: body}) }
@@ -153,17 +156,17 @@ func (a *App) caseDetail(ctx context.Context, who caller, p community.Principal,
 			if x.ActionID != 0 {
 				action += fmt.Sprintf(" · 操作 #%d", x.ActionID)
 			}
-			add("操作审计", fmt.Sprintf("%s · %s · 操作者 %d\n%s → %s\n%s", dayTime(x.AtMS), action, x.Actor, actionLabel(x.Before), actionLabel(x.After), view.Text(x.Reason, 1400)))
+			add("操作审计", fmt.Sprintf("%s · %s · 操作者 <@%d>\n%s → %s\n%s", dayTime(x.AtMS), action, x.Actor, actionLabel(x.Before), actionLabel(x.After), view.Text(x.Reason, 1400)))
 		}
 	}
 	if back.kind == "bookings" && (info.Source.Guild != p.Guild || info.Phase != "waiting") {
 		return plain("预约状态已变化，请刷新预约列表。")
 	}
-	result := a.detailPage(who, back, fmt.Sprintf("记录详情 · 当前有效 %d 次", info.Count), view.Pages(blocks), 0)
-	if back.kind == "bookings" {
-		return a.withCancel(who, p, info.Case, result)
+	cancel := int64(0)
+	if back.kind == "bookings" && info.Case.CanCancel(p, a.cfg) {
+		cancel = info.Case.ID
 	}
-	return result
+	return a.detailPage(who, back, fmt.Sprintf("记录详情 · 当前有效 %d 次", info.Count), view.Pages(blocks), 0, cancel)
 }
 
 func cursor(raw string) (int64, bool) {

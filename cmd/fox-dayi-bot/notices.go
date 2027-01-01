@@ -6,17 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"fox-dayi-bot/internal/catalog"
-	"fox-dayi-bot/internal/config"
-	"fox-dayi-bot/templates"
 	"io"
 	"os"
 	"unicode/utf8"
+
+	"fox-dayi-bot/internal/catalog"
+	"fox-dayi-bot/internal/config"
+	"fox-dayi-bot/templates"
 )
 
-func initializeNotices(ctx context.Context, path, file string, confirm bool) error {
+func initializeNotices(ctx context.Context, path, file string, confirm bool, out io.Writer) error {
 	data, err := os.ReadFile(file)
-	if err != nil || !utf8.Valid(data) {
+	if err != nil {
+		return fmt.Errorf("读取文案文件失败: %w", err)
+	}
+	if !utf8.Valid(data) {
 		return errors.New("请提供 UTF-8 JSON 文件")
 	}
 	var seed templates.Seed
@@ -30,8 +34,11 @@ func initializeNotices(ctx context.Context, path, file string, confirm bool) err
 		return err
 	}
 	if !confirm {
-		out, _ := json.MarshalIndent(c, "", "  ")
-		fmt.Println(string(out))
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(c); err != nil {
+			return fmt.Errorf("输出文案预览失败: %w", err)
+		}
 		return nil
 	}
 	cfg, err := config.Load(path)
@@ -46,6 +53,8 @@ func initializeNotices(ctx context.Context, path, file string, confirm bool) err
 	if err = templates.Initialize(ctx, store.DB(), c); err != nil {
 		return err
 	}
-	fmt.Println("文案已初始化，请离线执行 -check 核对待办。")
+	if _, err = fmt.Fprintln(out, "文案已初始化，请离线执行 -check 核对待办。"); err != nil {
+		return fmt.Errorf("文案已初始化，输出回执失败: %w", err)
+	}
 	return nil
 }

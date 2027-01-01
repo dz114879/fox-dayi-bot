@@ -8,7 +8,6 @@ import (
 	"fox-dayi-bot/internal/community"
 	"fox-dayi-bot/internal/view"
 	"fox-dayi-bot/templates"
-	"strconv"
 	"strings"
 )
 
@@ -19,32 +18,22 @@ type caseNotice struct {
 }
 
 func (c Case) GuildLabel(id ID) string {
+	if id == 0 {
+		return "未记录"
+	}
 	if name := c.Notice.Labels[id]; name != "" {
 		return view.Text(name, 100)
 	}
 	return "服务器 " + id.String()
 }
 func (c Case) RoleLabel(id ID) string {
+	if id == 0 {
+		return "未记录"
+	}
 	if name := c.Notice.Labels[id]; name != "" {
 		return "@" + view.Text(name, 100)
 	}
 	return fmt.Sprintf("<@&%d>", id)
-}
-func dmKind(part int) string {
-	if part == 1 {
-		return "dm"
-	}
-	return fmt.Sprintf("dm_%04d", part)
-}
-func dmPart(kind string) int {
-	if kind == "dm" {
-		return 1
-	}
-	if suffix, ok := strings.CutPrefix(kind, "dm_"); ok {
-		n, _ := strconv.Atoi(suffix)
-		return n
-	}
-	return 0
 }
 func (e *Engine) queueDM(ctx context.Context, tx *sql.Tx, c Case) error {
 	items, err := actions(ctx, tx, "case_id=? AND op='remove' AND state='done'", c.ID)
@@ -79,7 +68,11 @@ func (e *Engine) queueDM(ctx context.Context, tx *sql.Tx, c Case) error {
 		return err
 	}
 	for i := range c.Notice.Parts {
-		if err = e.queue(ctx, tx, c.ID, dmKind(i+1), c.Source.Author); err != nil {
+		kind, ok := community.DMPartKind(i + 1)
+		if !ok {
+			return community.ErrInvalid
+		}
+		if err = e.queue(ctx, tx, c.ID, kind, c.Source.Author); err != nil {
 			return err
 		}
 	}
@@ -89,7 +82,7 @@ func (r Report) DMProgress() string {
 	done := 0
 	var issue string
 	for _, d := range r.Deliveries {
-		if n := dmPart(d.Kind); n > 0 {
+		if n, ok := community.DMPart(d.Kind); ok {
 			switch d.Outcome {
 			case community.Done:
 				done++

@@ -162,6 +162,36 @@ func TestSettingsSimulationAndFailedLog(t *testing.T) {
 	h.at = h.at.Add(11 * time.Minute)
 	expect(t, h.call(role, click(r.button("发送测试私信给我"))), expired)
 }
+func TestSettingsLogInterruptedAfterCommit(t *testing.T) {
+	h, d := workflowsFixture(t)
+	db := h.app.store.DB()
+	if _, err := db.Exec(`CREATE TEMP TRIGGER interrupt_log BEFORE UPDATE ON deliveries
+		WHEN NEW.kind='notice_log' AND NEW.state='intent' BEGIN SELECT RAISE(ABORT,'claim interrupted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h.settingsPath(trusted, "公开说明", "通用公开说明")
+	preview := h.submitSettings(trusted, input("body", "新说明"))
+	r := h.call(trusted, click(preview.button("确认保存")))
+	for _, text := range []string{"已保存", "111（待投递）", "日志处理异常", "#2", "无需重复保存"} {
+		expect(t, r, text)
+	}
+	if len(d.Sent) != 0 || strings.Contains(r.Content, "claim interrupted") {
+		t.Fatal("failed claim must not send or expose the database error")
+	}
+	if _, err := db.Exec(`DROP TRIGGER interrupt_log`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := h.app.jobs.mod.ResumePending(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := h.app.jobs.mod.NoticeCatalog(t.Context())
+	if err != nil || c.Revision != 2 || c.Public != "新说明" || len(d.Sent) != 1 || d.Sent[0].Kind != "notice_log" {
+		t.Fatal(err, c.Revision, len(d.Sent))
+	}
+}
+
 func TestSettingsSaveRollback(t *testing.T) {
 	h, d := workflowsFixture(t)
 	h.settingsPath(trusted, "公开说明", "假插头")

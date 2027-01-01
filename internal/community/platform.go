@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/disgoorg/snowflake/v2"
 
@@ -117,6 +119,27 @@ type Message struct {
 
 func (m Message) Link() string {
 	return fmt.Sprintf("https://discord.com/channels/%d/%d/%d", m.Guild, m.Channel, m.ID)
+}
+
+// ParseMessageLink extracts only the location, not the author or access rights.
+func ParseMessageLink(s string) (Message, bool) {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawPath != "" || u.Fragment != "" {
+		return Message{}, false
+	}
+	switch strings.ToLower(u.Host) {
+	case "discord.com", "canary.discord.com", "ptb.discord.com", "discordapp.com":
+	default:
+		return Message{}, false
+	}
+	parts := strings.Split(strings.TrimSuffix(u.Path, "/"), "/")
+	if len(parts) != 5 || parts[0] != "" || parts[1] != "channels" {
+		return Message{}, false
+	}
+	g, e1 := config.ID(parts[2])
+	c, e2 := config.ID(parts[3])
+	m, e3 := config.ID(parts[4])
+	return Message{Guild: g, Channel: c, ID: m}, e1 == nil && e2 == nil && e3 == nil
 }
 
 type Access struct {

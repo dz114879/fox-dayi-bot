@@ -4,12 +4,50 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"fox-dayi-bot/internal/storage"
 )
+
+// DMKindPredicate conservatively fences every persisted direct-message kind,
+// including malformed values. Dispatch still validates each kind with DMPart.
+const DMKindPredicate = `(kind='dm' OR kind GLOB 'dm_*')`
+
+// DMPartKind returns the canonical persisted kind for a 1-based direct-message
+// part. Part one is "dm"; later parts are "dm_0002", "dm_0003", ...
+func DMPartKind(part int) (string, bool) {
+	if part < 1 {
+		return "", false
+	}
+	if part == 1 {
+		return "dm", true
+	}
+	return fmt.Sprintf("dm_%04d", part), true
+}
+
+// DMPart parses only canonical direct-message part kinds produced by
+// DMPartKind. Non-canonical spellings such as "dm_0001" or "dm_2" are rejected.
+func DMPart(kind string) (int, bool) {
+	if kind == "dm" {
+		return 1, true
+	}
+	suffix, ok := strings.CutPrefix(kind, "dm_")
+	if !ok {
+		return 0, false
+	}
+	part, err := strconv.Atoi(suffix)
+	if err != nil || part < 2 {
+		return 0, false
+	}
+	canonical, ok := DMPartKind(part)
+	if !ok || canonical != kind {
+		return 0, false
+	}
+	return part, true
+}
 
 type Journal struct {
 	DB     *sql.DB

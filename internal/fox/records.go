@@ -21,10 +21,27 @@ func person(name string, id community.ID) string {
 	}
 	return label
 }
-func roleMentions(ids []community.ID) string {
+func channelRef(id community.ID) string {
+	if id == 0 {
+		return "未记录"
+	}
+	return fmt.Sprintf("<#%d>", id)
+}
+
+func caseUser(c moderation.Case, id community.ID) string {
+	name := ""
+	switch id {
+	case c.Source.Author:
+		name = c.Source.Name
+	case c.Actor:
+		name = c.ActorName
+	}
+	return person(name, id)
+}
+func roleLabels(c moderation.Case, ids []community.ID) string {
 	var labels []string
 	for _, id := range ids {
-		labels = append(labels, fmt.Sprintf("<@&%d>", id))
+		labels = append(labels, c.RoleLabel(id))
 	}
 	if len(labels) == 0 {
 		return "无"
@@ -72,7 +89,7 @@ func (a *App) records(ctx context.Context, who caller, p community.Principal, d 
 	for _, c := range list {
 		d.selections = append(d.selections, c.ID)
 		if d.kind == "bookings" {
-			fmt.Fprintf(&body, "\n**记录 #%d · %s · 计划计 %d 次**\n目标 <@%d> · 预约人 <@%d> · <t:%d:F>\n", c.ID, reasonLabel(c), c.Weight, c.Source.Author, c.Actor, c.DueMS/1000)
+			fmt.Fprintf(&body, "\n**记录 #%d · %s · 计划计 %d 次**\n目标 %s · 预约人 %s · <t:%d:F>\n", c.ID, reasonLabel(c), c.Weight, caseUser(c, c.Source.Author), caseUser(c, c.Actor), c.DueMS/1000)
 		} else {
 			fmt.Fprintf(&body, "\n**#%d · %s · 计 %d 次** · %s · 执行者 %s · **%s**", c.ID, reasonLabel(c), c.Weight, dayTime(c.CreatedMS), person(c.ActorName, c.Actor), moderation.PhaseText(c.Phase))
 			if c.Phase == "revoked" && c.Revoker != 0 {
@@ -80,7 +97,7 @@ func (a *App) records(ctx context.Context, who caller, p community.Principal, d 
 			}
 			body.WriteString("\n")
 		}
-		body.WriteString(originalMessage(c) + "\n")
+		body.WriteString(c.OriginalMessage() + "\n")
 	}
 	if len(list) == 0 {
 		body.WriteString("\n暂无记录。")
@@ -105,8 +122,11 @@ func (a *App) records(ctx context.Context, who caller, p community.Principal, d 
 	rows = append(rows, discord.NewActionRow(nav...))
 	return card(fmt.Sprintf("%s · 共 %d 条记录 · 第 %d 页", d.filters[d.filter], total, d.page+1), body.String(), rows...)
 }
-func (a *App) detailPage(who caller, d draft, title string, pages []string, index int) reply {
-	id := a.panels.add(who, panel{kind: recordPanel, draft: &d, title: title, pages: pages, ownerOnly: who.tier == config.Owner}, a.now())
+
+// A detail or receipt panel owns its optional cancel action for the whole
+// page lifecycle, so closing or leaving the panel releases the capacity.
+func (a *App) detailPage(who caller, d draft, title string, pages []string, index int, cancel int64) reply {
+	id := a.panels.add(who, panel{kind: recordPanel, draft: &d, title: title, pages: pages, ownerOnly: who.tier == config.Owner, cancel: cancel}, a.now())
 	if id == "" {
 		return plain(busy)
 	}
@@ -120,6 +140,9 @@ func (a *App) detailPage(who caller, d draft, title string, pages []string, inde
 			label = "返回列表"
 		}
 		nav = append(nav, discord.NewPrimaryButton(label, buttonID(id, "returnList", 0)))
+	}
+	if cancel != 0 {
+		nav = append(nav, discord.NewDangerButton("取消预约", buttonID(id, "cancelOne", 0)))
 	}
 	nav = append(nav, discord.NewSecondaryButton("关闭", buttonID(id, "close", 0)))
 	return card(title, pages[index], discord.NewActionRow(nav...))

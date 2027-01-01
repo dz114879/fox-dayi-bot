@@ -18,7 +18,7 @@ func priority(k string) int {
 	if strings.HasPrefix(k, "receipt_") {
 		return 6
 	}
-	if dmPart(k) > 0 {
+	if _, ok := community.DMPart(k); ok {
 		return 3
 	}
 	switch k {
@@ -94,7 +94,7 @@ func (e *Engine) drain(ctx context.Context, id int64) error {
 			// contains the final result, even if we stop just after its ACK.
 			for i, edit := range r.Deliveries {
 				if edit.Target == item.Target && edit.Kind == "edit_card_"+r.Phase && edit.Outcome == community.Queued {
-					if err = e.skip(ctx, id, edit, community.Skipped, "原卡片直接展示核实结果"); err != nil {
+					if _, err = e.skip(ctx, id, edit, community.Skipped, "原卡片直接展示核实结果"); err != nil {
 						return errors.Join(err, errors.Join(failures...))
 					}
 					r.Deliveries[i].Outcome = community.Skipped
@@ -113,8 +113,22 @@ func (e *Engine) drain(ctx context.Context, id int64) error {
 	return errors.Join(failures...)
 }
 
-func (e *Engine) skip(ctx context.Context, id int64, item community.Result, status community.Outcome, detail string) error {
-	return storage.One(e.DB.ExecContext(ctx, `UPDATE deliveries SET state=?,detail=?,updated_ms=? WHERE scope=? AND kind=? AND target=? AND state='queued'`, status, detail, e.Now().UnixMilli(), scope(id), item.Kind, item.Target.String()))
+// skip resolves an unclaimed delivery without overwriting a concurrent
+// outcome. It returns false when another transaction already skipped the row
+// (for example revocation superseding a multi-part direct message).
+func (e *Engine) skip(ctx context.Context, id int64, item community.Result, status community.Outcome, detail string) (bool, error) {
+	err := storage.One(e.DB.ExecContext(ctx, `UPDATE deliveries SET state=?,detail=?,updated_ms=? WHERE scope=? AND kind=? AND target=? AND state='queued'`, status, detail, e.Now().UnixMilli(), scope(id), item.Kind, item.Target.String()))
+	if !errors.Is(err, storage.ErrChanged) {
+		return err == nil, err
+	}
+	current, readErr := e.journal().Record(ctx, scope(id), item.Kind, item.Target)
+	if readErr != nil {
+		return false, readErr
+	}
+	if current.Outcome == community.Skipped {
+		return false, nil
+	}
+	return false, err
 }
 
 func (e *Engine) deliverOne(ctx context.Context, r Report, item community.Result) error {
@@ -130,10 +144,14 @@ func (e *Engine) deliverOne(ctx context.Context, r Report, item community.Result
 		if errors.Is(err, storage.ErrChanged) {
 			status = community.Skipped
 		}
-		if status == community.Failed {
+		applied, skipErr := e.skip(ctx, r.ID, item, status, skip)
+		if skipErr != nil {
+			return skipErr
+		}
+		if applied && status == community.Failed {
 			e.Alert("delivery_unavailable", r.ID)
 		}
-		return e.skip(ctx, r.ID, item, status, skip)
+		return nil
 	}
 	result, err := e.journal().SendQueued(ctx, scope(r.ID), item.Target, d)
 	if err == nil && result.Reused {

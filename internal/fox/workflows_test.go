@@ -269,15 +269,18 @@ func TestRemoteLinkAndOwnerReview(t *testing.T) {
 	command := subCommand("快速处罚", "消息", str("链接", "https://discord.com/channels/10/101/98"), str("方式", "远距"))
 	d.Permissions[sim.Pair{Guild: 101, User: 99}] = community.Access{View: true, History: true}
 	d.Messages[sim.Pair{Guild: 101, User: 98}] = community.Message{Guild: 10, Channel: 101, ID: 98, Author: 44}
-	h.call(trusted, command)
-	expect(t, h.call(trusted, form(h.form.CustomID, choice("custom"), input("custom", "演练"))), "都能读取")
-	if len(d.Changes) != 0 {
+	blocked := h.call(trusted, command)
+	expect(t, blocked, "都能读取")
+	if blocked.button("填写处罚表单") != "" || h.form.CustomID != "" || len(d.Changes) != 0 {
 		t.Fatal("cross-channel read bypass")
 	}
 	d.Permissions[sim.Pair{Guild: 101, User: 2}] = community.Access{View: true, History: true}
 	d.OnChange = func(community.Change) community.Outcome { return community.Unknown }
-	h.call(trusted, command)
+	open := click(h.call(trusted, command).button("填写处罚表单"))
+	expect(t, h.call(owner, open), "只有发起人")
+	expect(t, h.call(trusted, open), "远距送走")
 	expect(t, h.call(trusted, form(h.form.CustomID, choice("custom"), input("custom", "演练"))), "结果待核实")
+	expect(t, h.call(trusted, open), expired)
 	pending := subCommand("处罚核实", "待核实")
 	expect(t, h.call(trusted, pending), denied)
 	expect(t, h.call(owner, pending), "操作 #1")
@@ -287,6 +290,32 @@ func TestRemoteLinkAndOwnerReview(t *testing.T) {
 		t.Fatal(d.Changes)
 	}
 }
+func TestLinkRechecksAuthorAndAccessAfterPreflight(t *testing.T) {
+	h, d := workflowsFixture(t)
+	key := sim.Pair{Guild: 100, User: 98}
+	msg := community.Message{Guild: 10, Channel: 100, ID: 98, Author: 44}
+	d.Messages[key] = msg
+	cmd := subCommand("快速处罚", "消息", str("链接", msg.Link()), str("方式", "普通"))
+	open := func() object {
+		prompt := h.call(trusted, cmd)
+		expect(t, prompt, "<@44>")
+		h.call(trusted, click(prompt.button("填写处罚表单")))
+		return form(h.form.CustomID, choice("third"))
+	}
+	submit := open()
+	changed := msg
+	changed.Author = 45
+	d.Messages[key] = changed
+	expect(t, h.call(trusted, submit), "都能读取")
+	d.Messages[key] = msg
+	confirm := h.call(trusted, open())
+	delete(d.Permissions, sim.Pair{Guild: 100, User: 2})
+	expect(t, h.call(trusted, click(confirm.button("确认执行"))), "读取权限或作者已变化")
+	if len(d.Changes)+len(d.Sent) != 0 {
+		t.Fatal("link preflight bypassed a subsequent access or author check")
+	}
+}
+
 func TestBroadcastInteractions(t *testing.T) {
 	h, d := workflowsFixture(t)
 	white := subCommand("定时广播", "白名单", str("操作", "添加"), str("目标", "101"))
@@ -612,8 +641,11 @@ func TestBookingBlocksOpenConfirmationAndOtherEntrances(t *testing.T) {
 	}
 	d.Messages[sim.Pair{Guild: 100, User: 98}] = community.Message{Guild: 10, Channel: 100, ID: 98, Author: 44}
 	for _, mode := range []string{"普通", "远距"} {
-		h.call(owner, subCommand("快速处罚", "消息", str("链接", "https://discord.com/channels/10/100/98"), str("方式", mode)))
-		expect(t, h.call(owner, form(h.form.CustomID, choice("third"))), "已被预约")
+		r := h.call(owner, subCommand("快速处罚", "消息", str("链接", "https://discord.com/channels/10/100/98"), str("方式", mode)))
+		expect(t, r, "已被预约")
+		if h.form.CustomID != "" || r.button("填写处罚表单") != "" || r.button("取消预约") == "" {
+			t.Fatal("expected a conflict before opening the link modal")
+		}
 	}
 	var n int
 	if err := h.app.store.DB().QueryRowContext(ctx, "SELECT count(*) FROM cases").Scan(&n); err != nil || n != 1 || sent != len(d.Sent) || len(d.Changes) != 0 {

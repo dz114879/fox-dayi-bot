@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
@@ -65,7 +66,7 @@ func (a *App) settingsCard(who caller, s settings, title, text string) reply {
 const staleNotice = "配置已变化或不可用，请重新打开 /快速处罚 配置。"
 
 func (a *App) settingsHome(ctx context.Context, who caller) reply {
-	c, err := templates.Load(ctx, a.jobs.mod.DB)
+	c, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil {
 		return plain("配置不可用，请先离线完成文案初始化。")
 	}
@@ -215,7 +216,7 @@ func (a *App) settingAction(ctx context.Context, who caller, p community.Princip
 	s := *act.panel.draft.settings
 	cmd := s.buttons[act.page]
 	i := cmd.index
-	c, err := templates.Load(ctx, a.jobs.mod.DB)
+	c, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil || c.Revision != s.revision {
 		return plain(staleNotice)
 	}
@@ -258,23 +259,20 @@ func (a *App) settingAction(ctx context.Context, who caller, p community.Princip
 		if !a.jobs.writes.Moderation {
 			return plain(denied)
 		}
-		parts := s.sample.Direct(mockImpact, 2, 5, true)
-		for j, text := range parts {
-			r := a.jobs.mod.Platform.Deliver(ctx, community.Delivery{Kind: "dm", Guild: p.Guild, User: p.User, Text: text})
-			if r.Outcome != community.Done {
-				status := "发送失败"
-				if r.Outcome != community.Failed {
-					status = "结果未知"
-				}
-				return plain(fmt.Sprintf("测试私信已送达 %d/%d 段，第 %d 段%s，已停止。", j, len(parts), j+1, status))
-			}
+		msg, err := a.jobs.mod.TestNotice(ctx, p, s.sample, mockImpact)
+		if err != nil {
+			return workflowError(err)
 		}
-		return plain(fmt.Sprintf("已向你发送测试私信，共 %d 段。", len(parts)))
+		return plain(msg)
 	case "save":
 		if !a.jobs.writes.Moderation || s.next == nil {
 			return plain(denied)
 		}
 		msg, err := a.jobs.mod.SaveNotices(ctx, p, *s.next, s.change)
+		if msg != "" && err != nil {
+			slog.Error("配置已保存，日志处理异常", "error", err)
+			return plain(msg)
+		}
 		if errors.Is(err, storage.ErrChanged) {
 			return plain(staleNotice)
 		}
@@ -288,8 +286,12 @@ func (a *App) settingAction(ctx context.Context, who caller, p community.Princip
 	return plain(expired)
 }
 
+func (s settings) editableName(c templates.Set) bool {
+	return s.section == "essay" || s.section == "reason" && (s.index < 0 || c.Reasons[s.index].ID != "custom")
+}
+
 func (a *App) settingForm(ctx context.Context, e *events.InteractionCreate, who caller, s settings, cmd settingButton) error {
-	c, err := templates.Load(ctx, a.jobs.mod.DB)
+	c, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil || c.Revision != s.revision {
 		return private(ctx, e, staleNotice)
 	}
@@ -318,7 +320,7 @@ func (a *App) settingForm(ctx context.Context, e *events.InteractionCreate, who 
 	labels := map[string]string{"essay": "私信小作文", "reason": "处罚原因", "verify": "重新验证指引及链接", "appeal": "社区规则、申诉说明及链接", "public": "通用公开说明", "specific": "原因专属公开说明"}
 	title := labels[s.section]
 	m := discord.NewModalCreate("", title+" · 全服共享")
-	if s.section == "essay" || s.section == "reason" && (s.index < 0 || c.Reasons[s.index].ID != "custom") {
+	if s.editableName(c) {
 		m = m.AddLabel("名称", discord.NewShortTextInput("name").WithValue(s.name).WithRequired(true).WithMaxLength(80))
 	}
 	if s.section == "reason" {
@@ -335,11 +337,11 @@ func (a *App) settingForm(ctx context.Context, e *events.InteractionCreate, who 
 	return a.modal(ctx, e, who, draft{settings: &s}, m)
 }
 func (a *App) submitSetting(ctx context.Context, who caller, s settings, data discord.ModalSubmitInteractionData) reply {
-	c, err := templates.Load(ctx, a.jobs.mod.DB)
+	c, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil || c.Revision != s.revision {
 		return plain(staleNotice)
 	}
-	if s.section == "essay" || s.section == "reason" && (s.index < 0 || c.Reasons[s.index].ID != "custom") {
+	if s.editableName(c) {
 		s.name = strings.TrimSpace(data.Text("name"))
 	}
 	if s.section == "reason" {

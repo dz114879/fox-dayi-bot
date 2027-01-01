@@ -186,30 +186,6 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	if db == nil {
 		return ErrMissing
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,phase,notice FROM cases c WHERE phase IN ('waiting','preparing','executing','review') OR EXISTS(SELECT 1 FROM deliveries WHERE scope='case/'||c.id AND (kind IN ('public','dm') OR kind GLOB 'dm_[0-9]*') AND state='queued')`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var blocked []string
-	for rows.Next() {
-		var id int64
-		var phase string
-		var raw sql.NullString
-		var s Snapshot
-		if err := rows.Scan(&id, &phase, &raw); err != nil {
-			return err
-		}
-		if !raw.Valid || json.Unmarshal([]byte(raw.String), &s) != nil || s.Body == "" || s.Verify == "" || s.Appeal == "" {
-			blocked = append(blocked, fmt.Sprintf("#%d (%s)", id, phase))
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if len(blocked) > 0 {
-		return fmt.Errorf("切换前请核对旧预约或待投递文案：%s", strings.Join(blocked, "、"))
-	}
-	_, err = Load(ctx, db)
+	_, err := Load(ctx, db)
 	return err
 }

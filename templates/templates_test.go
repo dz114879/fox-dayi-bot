@@ -37,12 +37,6 @@ func TestInitializeAndPreflight(t *testing.T) {
 	if Initialize(ctx, db, c) == nil || Ready(ctx, db) != nil {
 		t.Fatal("initialization not exclusive")
 	}
-	if _, err = db.Exec(`INSERT INTO cases(user_id,actor,guild,channel,message,mode,reason,reason_key,scopes,phase,created_ms,updated_ms) VALUES('4','1','2','3','5','appointment','A','third','[]','waiting',1,1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err = Ready(ctx, db); err == nil || !strings.Contains(err.Error(), "#1") {
-		t.Fatal(err)
-	}
 }
 func TestPublicBudget(t *testing.T) {
 	s := Snapshot{Reason: "原因", Specific: "第一段", Public: "第二段"}

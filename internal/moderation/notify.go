@@ -11,15 +11,58 @@ import (
 	"fox-dayi-bot/internal/storage"
 )
 
+func reportMention(id ID) string {
+	if id == 0 {
+		return "未记录"
+	}
+	return fmt.Sprintf("<@%d>", id)
+}
+
+// OriginalMessage is display-only. A historic URL never supplies authority
+// to act on a guild or message missing from the recorded source.
+func (c Case) OriginalMessage() string {
+	s := c.Source
+	if c.Origin == "legacy.sync" {
+		return "原消息 · 未记录（历史同步）"
+	}
+	if s.Guild != 0 && s.Channel != 0 && s.ID != 0 {
+		return s.Link()
+	}
+	if link, ok := community.ParseMessageLink(c.LegacyMessageLink); ok &&
+		(s.Guild == 0 || s.Guild == link.Guild) && (s.Channel == 0 || s.Channel == link.Channel) && (s.ID == 0 || s.ID == link.ID) {
+		return link.Link()
+	}
+	return "原消息 · 未记录"
+}
+
+func (c Case) ModeLabel() string {
+	mode := map[Mode]string{Normal: "普通", Remote: "远距", Appointment: "预约", "legacy": "旧版"}[c.Mode]
+	if mode == "" {
+		mode = "未记录"
+	}
+	return mode
+}
+
 func (r Report) Description() string {
 	var b strings.Builder
-	mode := map[Mode]string{Normal: "普通", Remote: "远距", Appointment: "预约"}[r.Mode]
-	fmt.Fprintf(&b, "记录 #%d · %s · %s\n目标 <@%d> · 执行者 <@%d>\n原因：%s\n小作文：%s · 计作 %d 次 · 当前有效 %d 次\n创建 <t:%d:F>\n%s", r.ID, mode, PhaseText(r.Phase), r.Source.Author, r.Actor, r.Reason, r.Notice.Name, r.Weight, r.Count, r.CreatedMS/1000, r.Source.Link())
-	if r.DueMS != 0 {
+	reason := r.Reason
+	if strings.TrimSpace(reason) == "" {
+		reason = "未记录"
+	}
+	essay := r.Notice.Name
+	if strings.TrimSpace(essay) == "" {
+		essay = "未记录"
+	}
+	created := "未记录"
+	if r.CreatedMS > 0 {
+		created = fmt.Sprintf("<t:%d:F>", r.CreatedMS/1000)
+	}
+	fmt.Fprintf(&b, "记录 #%d · %s · %s\n目标 %s · 执行者 %s\n原因：%s\n小作文：%s · 计作 %d 次 · 当前有效 %d 次\n创建 %s\n%s", r.ID, r.ModeLabel(), PhaseText(r.Phase), reportMention(r.Source.Author), reportMention(r.Actor), reason, essay, r.Weight, r.Count, created, r.OriginalMessage())
+	if r.DueMS > 0 {
 		fmt.Fprintf(&b, "\n预约执行 <t:%d:F>", r.DueMS/1000)
 	}
 	if r.Revoker != 0 {
-		fmt.Fprintf(&b, "\n撤销操作人 %d", r.Revoker)
+		fmt.Fprintf(&b, "\n撤销操作人 <@%d>", r.Revoker)
 	}
 	for _, g := range r.Results {
 		fmt.Fprintf(&b, "\n%s · %s · %s", r.GuildLabel(g.Guild), map[string]string{"remove": "移除", "restore": "恢复"}[g.Op], r.ResultLabel(g))
@@ -83,11 +126,12 @@ func (e *Engine) destination(ctx context.Context, guild, ch ID) bool {
 // newly configured channel or send a success notice for an already reversed case.
 func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (community.Delivery, string, error) {
 	k, to := item.Kind, item.Target
+	part, dm := community.DMPart(k)
 	d := community.Delivery{Kind: k, CaseID: r.ID, Source: r.Source, Guild: r.Source.Guild}
 	if _, ok := e.Config.Guilds[d.Guild]; !ok {
 		return d, "原服务器已移出授权范围", nil
 	}
-	if dmPart(k) > 0 || k == "public" || k == "vote" {
+	if dm || k == "public" || k == "vote" {
 		if r.Phase != "active" || !r.Effective {
 			return d, "处罚状态已变化", storage.ErrChanged
 		}
@@ -100,17 +144,20 @@ func (e *Engine) payload(ctx context.Context, r Report, item community.Result) (
 		d.Channel, d.Title, d.Footer = to, "预约答题处罚通知", fmt.Sprintf("预约编号：#%d", r.ID)
 		d.Text = fmt.Sprintf("<@%d> 因 %s 被 <@%d> 要求重新答题。\n处罚将在 <t:%d:F> 执行。", r.Source.Author, strings.Join(strings.Fields(r.Reason), " "), r.Actor, r.DueMS/1000)
 		return d, "", nil
-	case dmPart(k) > 0:
+	case dm:
 		if to != r.Source.Author {
 			return d, "目标成员已变化", nil
 		}
 		d.User = to
-		part := dmPart(k)
 		if part > len(r.Notice.Parts) {
 			return d, "缺少已受理的私信内容", nil
 		}
 		if part > 1 {
-			prior, err := e.journal().Record(ctx, scope(r.ID), dmKind(part-1), to)
+			priorKind, ok := community.DMPartKind(part - 1)
+			if !ok {
+				return d, "缺少已受理的私信内容", nil
+			}
+			prior, err := e.journal().Record(ctx, scope(r.ID), priorKind, to)
 			if err != nil {
 				return d, "", err
 			}

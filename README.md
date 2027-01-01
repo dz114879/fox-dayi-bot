@@ -157,8 +157,8 @@ moderation = false
 | `internal/broadcast`、`internal/moderation` | 广播、处罚、核实、预约、撤销与投票 |
 | `internal/community`、`internal/discordapi` | Discord 访问检查、投递记录和 REST 请求构造 |
 | `internal/attachment`、`internal/ocr` | 有界附件读取与本地识别 |
-| `internal/ops`、`internal/sim`、`internal/rehearsal` | 状态面板、运维告警、模拟平台与离线演练 |
-| `tools`、`templates`、`deploy` | 迁移、评测、验收、共享文案渲染和服务示例 |
+| `internal/ops`、`internal/sim`、`internal/rehearsal` | 版本与构建信息、运维告警、每日计数、模拟平台与离线演练 |
+| `tools`、`templates`、`deploy` | 迁移、评测、验收、共享文案存储与渲染、服务示例 |
 
 模块缓存就绪后可设置 `GOPROXY=off` 检查离线构建。完整验收包含 `go vet`、常规 Go 测试、临时构建与模拟故障演练。另用以下命令验证长周期调度和竞态，竞态测试需要启用 CGO 和 C 编译器：
 

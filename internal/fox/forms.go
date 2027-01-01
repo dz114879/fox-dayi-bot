@@ -99,21 +99,35 @@ func (a *App) messageForm(ctx context.Context, e *events.InteractionCreate, who 
 	}
 	return a.penaltyForm(ctx, e, who, draft{kind: "punish", request: r})
 }
-func (a *App) linkForm(ctx context.Context, e *events.InteractionCreate, who caller, d discord.SlashCommandInteractionData) error {
-	l, ok := parseLink(d.String("链接"))
-	if !ok || l.guild != who.guild {
-		return private(ctx, e, "请使用当前服务器内的完整消息链接。")
+
+const invalidSource = "请确认消息作者为社区成员，且你和 Fox 都能读取源频道及历史消息。语音频道还需连接权限，私有子区需已加入或有管理子区权限。"
+
+// Reading a link requires several Discord requests. Defer the slash response,
+// then open the modal from a fresh button interaction after checking access.
+func (a *App) linkForm(ctx context.Context, who caller, p community.Principal, data discord.SlashCommandInteractionData, nonce string) reply {
+	source, ok := community.ParseMessageLink(data.String("链接"))
+	if !ok || source.Guild != who.guild {
+		return plain("请使用当前服务器内的完整消息链接。")
 	}
 	mode := moderation.Normal
-	switch d.String("方式") {
+	switch data.String("方式") {
 	case "远距":
 		mode = moderation.Remote
 	case "普通":
 	default:
-		return private(ctx, e, expired)
+		return plain(expired)
 	}
-	r := moderation.Request{Mode: mode, Nonce: e.ID().String(), Source: community.Message{Guild: l.guild, Channel: l.channel, ID: l.message}}
-	return a.penaltyForm(ctx, e, who, draft{kind: "punish", linked: true, request: r})
+	d := draft{kind: "punish", linked: true, request: moderation.Request{Mode: mode, Nonce: nonce, Source: source}}
+	if problem, ok := a.checkPenaltySource(ctx, who, p, &d); !ok {
+		return problem
+	}
+	s := d.request.Source
+	id := a.panels.add(who, panel{kind: linkedPanel, draft: &d}, a.now())
+	if id == "" {
+		return plain(busy)
+	}
+	return card(data.String("方式")+"送走 · "+a.jobs.label("punish"), person(s.Name, s.Author)+"\n"+s.Link(),
+		discord.NewActionRow(discord.NewPrimaryButton("填写处罚表单", buttonID(id, "linkForm", 0)), discord.NewSecondaryButton("关闭", buttonID(id, "close", 0))))
 }
 func (a *App) modal(ctx context.Context, e *events.InteractionCreate, who caller, d draft, m discord.ModalCreate) error {
 	if who.tier < config.Trusted {
@@ -131,7 +145,7 @@ func (a *App) modal(ctx context.Context, e *events.InteractionCreate, who caller
 	return err
 }
 func (a *App) penaltyForm(ctx context.Context, e *events.InteractionCreate, who caller, d draft) error {
-	cfg, err := templates.Load(ctx, a.jobs.mod.DB)
+	cfg, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil {
 		return private(ctx, e, "处罚文案不可用，请先完成初始化。")
 	}
@@ -200,7 +214,7 @@ func (a *App) confirmation(id string, s panel, index int) reply {
 		buttons = pageButtons(id, "view", index, len(s.pages))
 	}
 	buttons = append(buttons, discord.NewDangerButton(label, buttonID(id, "confirm", 0)), discord.NewSecondaryButton(back, buttonID(id, "close", 0)))
-	if d.kind == "punish" || d.kind == "revoke" {
+	if d.kind == "punish" || d.kind == "revoke" || d.kind == "cancelAll" {
 		return card(a.jobs.label(d.kind)+" · 请核对", s.pages[index], discord.NewActionRow(buttons...))
 	}
 	return reply{text: "**" + a.jobs.label(d.kind) + " · 请核对**\n" + view.Clip(s.pages[index], 1750), rows: []discord.LayoutComponent{discord.NewActionRow(buttons...)}}
@@ -218,6 +232,23 @@ func (a *App) verifyMessage(ctx context.Context, p community.Principal, d *draft
 	d.request.Source = m
 	return true
 }
+
+// Check access before disclosing another operator's appointment. This is
+// a preview check; Start still acquires the target atomically.
+func (a *App) checkPenaltySource(ctx context.Context, who caller, p community.Principal, d *draft) (reply, bool) {
+	if !a.verifyMessage(ctx, p, d) {
+		return plain(invalidSource), false
+	}
+	c, err := a.jobs.mod.Occupied(ctx, p, d.request.Source.Author)
+	if err != nil {
+		return workflowError(err), false
+	}
+	if c.ID != 0 {
+		return a.conflict(who, p, c), false
+	}
+	return reply{}, true
+}
+
 func (a *App) submit(ctx context.Context, who caller, p community.Principal, act action, data discord.ModalSubmitInteractionData) reply {
 	if who.tier < config.Trusted || !a.panels.consume(act.id) {
 		return plain(expired)
@@ -249,7 +280,7 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 		return plain("请选择一篇小作文或自动匹配。")
 	}
 	d.request.Essay = essays[0]
-	cfg, err := templates.Load(ctx, a.jobs.mod.DB)
+	cfg, err := a.jobs.mod.NoticeCatalog(ctx)
 	if err != nil || cfg.Revision != d.request.Revision {
 		return plain("文案已变化或不可用，请重新打开表单。")
 	}
@@ -263,20 +294,15 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 			return plain(err.Error())
 		}
 	}
-	if !a.verifyMessage(ctx, p, &d) {
-		return plain("请确认消息作者为社区成员，且你和 Fox 都能读取源频道及历史消息。语音频道还需连接权限，私有子区需已加入或有管理子区权限。")
-	}
-	if c, err := a.jobs.mod.Occupied(ctx, p, d.request.Source.Author); err != nil {
-		return workflowError(err)
-	} else if c.ID != 0 {
-		return a.conflict(who, p, c)
+	if problem, ok := a.checkPenaltySource(ctx, who, p, &d); !ok {
+		return problem
 	}
 	if d.request.Mode == moderation.Normal {
-		return a.ask(who, d, a.plan(d.request))
+		return a.ask(who, d, a.plan(ctx, d.request))
 	}
 	return a.perform(ctx, who, p, d)
 }
-func (a *App) plan(r moderation.Request) string {
+func (a *App) plan(ctx context.Context, r moderation.Request) string {
 	reason := r.Choice.Reason
 	var text strings.Builder
 	fmt.Fprintf(&text, "目标 · %s\n原因 · %s\n私信小作文 · %s\n计作 · %d 次\n来源 · %s", person(r.Source.Name, r.Source.Author), view.Text(reason, 500), r.Choice.Name, r.Weight, r.Source.Link())
@@ -284,7 +310,9 @@ func (a *App) plan(r moderation.Request) string {
 		fmt.Fprintf(&text, "\n预约延迟 · %s", r.Delay)
 	}
 	for _, g := range community.Scopes(a.cfg, r.Source.Guild) {
-		fmt.Fprintf(&text, "\n服务器 %d · 候选身份组 %s", g.Guild, roleMentions(g.Roles))
+		c := moderation.Case{}
+		c.Notice.Labels = a.jobs.mod.DisplayNames(ctx, g.Guild)
+		fmt.Fprintf(&text, "\n%s · 候选身份组 %s", c.GuildLabel(g.Guild), roleLabels(c, g.Roles))
 	}
 	return text.String()
 }
@@ -295,7 +323,7 @@ func (a *App) perform(ctx context.Context, who caller, p community.Principal, d 
 		r.ConfirmedBy = p.User
 	}
 	if !a.jobs.writes.Moderation {
-		return a.jobs.stop(a.plan(r))
+		return a.jobs.stop(a.plan(ctx, r))
 	}
 	report, err := a.jobs.mod.Start(ctx, r)
 	if errors.Is(err, moderation.ErrLocked) {
@@ -306,26 +334,28 @@ func (a *App) perform(ctx context.Context, who caller, p community.Principal, d 
 	if err != nil && report.ID == 0 {
 		return workflowError(err)
 	}
-	return a.withCancel(who, p, report.Case, a.receipt(who, report, err))
+	cancel := int64(0)
+	if report.Case.CanCancel(p, a.cfg) {
+		cancel = report.Case.ID
+	}
+	return a.receipt(who, report, err, cancel)
 }
 
-func (a *App) withCancel(who caller, p community.Principal, c moderation.Case, r reply) reply {
+func (a *App) conflict(who caller, p community.Principal, c moderation.Case) reply {
+	if c.Phase != "waiting" {
+		return plain("现在不能预约或直接执行答题处罚。当前状态：" + moderation.PhaseText(c.Phase) + "。")
+	}
+	r := plain(fmt.Sprintf("现在不能预约或直接执行答题处罚。原因：该用户已被预约送走。\n\n预约编号：**#%d**；由 <@%d> 预约；预计执行时间：<t:%d:F>（<t:%d:R>）", c.ID, c.Actor, c.DueMS/1000, c.DueMS/1000))
 	if !c.CanCancel(p, a.cfg) {
 		return r
 	}
-	id := a.panels.add(who, panel{kind: cancelPanel, draft: &draft{kind: "cancel", id: c.ID}}, a.now())
+	id := a.panels.add(who, panel{kind: recordPanel, draft: &draft{}, cancel: c.ID}, a.now())
 	if id != "" {
 		r.rows = append(r.rows, discord.NewActionRow(discord.NewDangerButton("取消预约", buttonID(id, "cancelOne", 0))))
 	} else {
 		r.text += "\n" + busy
 	}
 	return r
-}
-func (a *App) conflict(who caller, p community.Principal, c moderation.Case) reply {
-	if c.Phase != "waiting" {
-		return plain("现在不能预约或直接执行答题处罚。当前状态：" + moderation.PhaseText(c.Phase) + "。")
-	}
-	return a.withCancel(who, p, c, plain(fmt.Sprintf("现在不能预约或直接执行答题处罚。原因：该用户已被预约送走。\n\n预约编号：**#%d**；由 <@%d> 预约；预计执行时间：<t:%d:F>（<t:%d:R>）", c.ID, c.Actor, c.DueMS/1000, c.DueMS/1000)))
 }
 func (a *App) cancelOne(ctx context.Context, who caller, p community.Principal, id int64) reply {
 	r, err := a.jobs.mod.Detail(ctx, p, id)
@@ -335,5 +365,6 @@ func (a *App) cancelOne(ctx context.Context, who caller, p community.Principal, 
 	if !r.CanCancel(p, a.cfg) {
 		return plain("找不到可取消的预约。")
 	}
-	return a.ask(who, draft{kind: "cancel", id: id}, fmt.Sprintf("取消预约 #%d · <@%d> · 预约人 <@%d> · <t:%d:F>，并清理管理卡片和快照。", id, r.Source.Author, r.Actor, r.DueMS/1000))
+	r.Notice.Labels = a.jobs.mod.DisplayNames(ctx, r.Source.Guild)
+	return a.ask(who, draft{kind: "cancel", id: id}, fmt.Sprintf("取消预约 #%d · 目标 %s · 预约人 %s · 来源 %s · <t:%d:F>，并清理管理卡片和快照。", id, caseUser(r.Case, r.Source.Author), caseUser(r.Case, r.Actor), r.GuildLabel(r.Source.Guild), r.DueMS/1000))
 }

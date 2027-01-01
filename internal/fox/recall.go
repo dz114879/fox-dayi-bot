@@ -94,7 +94,7 @@ func (a *App) recallBroadcast(ctx context.Context, who caller, p community.Princ
 		if batch.Err() != nil {
 			break
 		}
-		link := messageLink{guild: who.guild, channel: r.Target, message: r.Remote}
+		link := community.Message{Guild: who.guild, Channel: r.Target, ID: r.Remote}
 		m, ok := a.resolve(batch, link)
 		if !ok || m.Author.ID != a.botID {
 			continue

@@ -142,7 +142,8 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 					return private(ctx, e, expired)
 				}
 				if d.CommandName() == "快速处罚" && *d.SubCommandName == "消息" {
-					return a.linkForm(ctx, e, who, d)
+					run = func() reply { return a.linkForm(ctx, who, principal, d, e.ID().String()) }
+					break
 				}
 				if d.CommandName() == "定时广播" && *d.SubCommandName == "创建" {
 					ch := d.Channel("频道")
@@ -240,6 +241,11 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 				return updatePanel(ctx, e, a.confirmation(act.id, act.panel, act.page))
 			}
 			return updatePanel(ctx, e, broadcastPage(act))
+		case "linkForm":
+			if !a.panels.consume(act.id) {
+				return private(ctx, e, expired)
+			}
+			return a.penaltyForm(ctx, e, who, *act.panel.draft)
 		case "cfg":
 			s := *act.panel.draft.settings
 			if cmd := s.buttons[act.page]; cmd.modal {

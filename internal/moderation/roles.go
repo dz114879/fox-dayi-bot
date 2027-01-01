@@ -21,6 +21,20 @@ func guildResult(ctx context.Context, tx *sql.Tx, id int64, op string, g ID, sta
 	return err
 }
 
+// DisplayNames is for presentation only. Missing names must never change
+// authorization, the planned role IDs, or the result of a role operation.
+func (e *Engine) DisplayNames(ctx context.Context, guild ID) map[ID]string {
+	if _, ok := e.Config.Guilds[guild]; !ok {
+		return nil
+	}
+	if reader, ok := e.Platform.(interface {
+		Labels(context.Context, ID) map[ID]string
+	}); ok {
+		return reader.Labels(ctx, guild)
+	}
+	return nil
+}
+
 // Record every intended change together before the first remote request.
 func (e *Engine) plan(ctx context.Context, c Case, scopes []community.Scope) error {
 	type group struct {
@@ -51,10 +65,7 @@ func (e *Engine) plan(ctx context.Context, c Case, scopes []community.Scope) err
 				g.status = "待执行"
 			}
 		}
-		if reader, ok := e.Platform.(interface {
-			Labels(context.Context, ID) map[ID]string
-		}); ok {
-			names := reader.Labels(ctx, s.Guild)
+		if names := e.DisplayNames(ctx, s.Guild); names != nil {
 			c.Notice.Labels[s.Guild] = names[s.Guild]
 			for _, id := range g.held {
 				c.Notice.Labels[id] = names[id]

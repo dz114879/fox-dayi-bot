@@ -17,7 +17,7 @@ bash tools/build.sh
 
 核对版号、构建输入摘要和数据库结构，另记 `sha256sum fox-dayi-bot`。相同版号可能对应不同源码；提交号或构建时间变化也会改变可执行文件摘要。迁移、升级测试需 Python 3.10+ 和 SQLite 3.37+，服务语法检查需 `systemd-analyze`，跳过不算通过。常驻服务无需 Python；启用 OCR 另装 Tesseract 和 `eng` 语言数据。
 
-**分开保管。** 程序包只交付可执行文件、配置示例、7 份示例文案、服务单元、离线工具与测试、第三方声明、本清单和校验清单。正式配置、环境密钥、备份、名单裁定、审计及恢复材料由获准的保管人另行提供，不放入源码仓库或程序包。
+**分开保管。** 程序包只交付可执行文件、配置示例、服务单元、离线工具与测试、第三方声明、本清单和校验清单。正式配置、正式文案、环境密钥、备份、名单裁定、审计及恢复材料由获准的保管人另行提供，不放入源码仓库或程序包。
 
 ## 升级现有 Go 测试库
 
@@ -55,11 +55,13 @@ python3 tools/check_upgrade.py --db backup/fox-v2.sqlite --bot ./fox-dayi-bot
 ./fox-dayi-bot -config config.toml -check
 ```
 
+仅预览不读取配置或数据库，也不写入数据库；导入前先校验文案与映射，校验失败不建库。`-init-notices` 须与 `-notice-file` 同用，未知字段、非 UTF-8 或多余内容会被拒绝。
+
 3. 未写入时修正错误后重新预览；已初始化时重复导入拒绝覆盖。旧配置的 `templates` 路径不再参与运行。用指向副本、`moderation = true` 的配置执行离线 `-check`，验证文案和待办；关闭处罚的结构演练不等于已通过这项检查。旧等待预约或待发通知缺少可信文案时，按列出的编号回到旧版处理并重新取一致备份，不能任意套用新文案。结果未知的请求只核对，不重发。失败时保留副本供核查，按下文用旧程序和原库配套恢复，不能用回库抹去外部写入。
 
 ## Linux 服务准备
 
-安装包中的 `deploy/fox-dayi-bot.service` 按下面的布局编写。建议使用独立系统账号 `fox-dayi` 和同名组，程序和文案由部署者管理，服务只写自己的数据目录。
+安装包中的 `deploy/fox-dayi-bot.service` 按下面的布局编写。建议使用独立系统账号 `fox-dayi` 和同名组，程序和配置由部署者管理，服务只写自己的数据目录。
 
 | 位置 | 内容与权限 |
 | --- | --- |
@@ -69,7 +71,7 @@ python3 tools/check_upgrade.py --db backup/fox-v2.sqlite --bot ./fox-dayi-bot
 | `/var/lib/fox-dayi-bot/` | systemd 的 `StateDirectory`，权限 0700 |
 | `/etc/systemd/system/fox-dayi-bot.service` | 服务文件，先在隔离机器安装 |
 
-将以下字段放在 TOML 首个表头之前，替换模板中的同名字段。
+将以下字段放在 TOML 首个表头之前，替换配置示例中的同名字段。
 
 ```toml
 database = "/var/lib/fox-dayi-bot/fox-v2.sqlite"
@@ -85,9 +87,9 @@ enforce_residency = false
 | 应用和授权 | 核对应用归属、唯一 `owner_id`、实际驻留清单与每个 `guilds.id` 的差集；逐服列 `trusted_users`、`trusted_roles`，排除 `@everyone`，不同服单独判定。未加入的配置服通常仅告警；已加入 B 而缺少受委托的 A 时，启动检查失败。 |
 | 联动和移除 | 空 `link_group` 只限本服；同名非空组列出所有触发服和受影响服。逐服确认 `remove_roles`、Bot 管理身份组权限和层级，排除托管组。不得照搬旧版同步配置。 |
 | 留证和投票 | 默认用触发服的 `log_channels` 和可选 `vote_channel`。集中管理时，B 仅用 `management_guild_id` 指向已配置、同一非空 `link_group`、不再委托的 A，不设本地频道。A 的 `log_channels` 填两个子区，`vote_channel` 填第二个。逐项验 A 的访问名单、子区归属、成员资格、查看、历史、发送和嵌入权限，管理日志目标另需附加文件权限（兼作投票也需要，纯投票不需要）；另验 B 的原文访问、转发和删帖权限。变更前清点未结投票、预约及待办，旧投递不转投。 |
-| 文案 | 按下文初始化并核对共享配置；测试改绑、手选覆盖、公开说明、长私信中断和管理日志附件。 |
+| 文案 | 按上文「文案初始化」完成并核对共享配置；测试改绑、手选覆盖、公开说明、长私信中断和管理日志附件。 |
 
-先用外置文案、待核准开关及临时数据库副本执行 `./fox-dayi-bot -config config.toml -check` 两次。获准联网并安全注入对应应用凭据后才执行 `./fox-dayi-bot -config config.toml -check-permissions`；它只读配置服引用，不核实完整驻留清单、实际转发或删帖。任一引用不明即停。正常启动即使三个开关全关也会逐服注册同名命令、响应交互、允许名单写入和代发，不能用作生产只读预检。
+先按上文完成文案初始化，再用待核准开关及临时数据库副本执行 `./fox-dayi-bot -config config.toml -check` 两次。获准联网并安全注入对应应用凭据后才执行 `./fox-dayi-bot -config config.toml -check-permissions`；它只读配置服引用，不核实完整驻留清单、实际转发或删帖。任一引用不明即停。正常启动即使三个开关全关也会逐服注册同名命令、响应交互、允许名单写入和代发，不能用作生产只读预检。
 
 离线测试使用 `systemd-analyze --user verify` 检查替换过程序和工作目录的临时副本。实际安装后，在独立测试机按顺序验证服务单元、启动、正常停止、重启和日志。
 

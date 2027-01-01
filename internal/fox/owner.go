@@ -2,65 +2,41 @@ package fox
 
 import (
 	"context"
-	"net/url"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
-	"github.com/disgoorg/snowflake/v2"
 
-	"fox-dayi-bot/internal/config"
+	"fox-dayi-bot/internal/community"
 	"fox-dayi-bot/internal/view"
 )
 
-type messageLink struct{ guild, channel, message snowflake.ID }
-
-func parseLink(s string) (messageLink, bool) {
-	u, err := url.Parse(strings.TrimSpace(s))
-	if err != nil || u.Scheme != "https" || u.User != nil || u.RawPath != "" || u.Fragment != "" {
-		return messageLink{}, false
-	}
-	switch strings.ToLower(u.Host) {
-	case "discord.com", "canary.discord.com", "ptb.discord.com", "discordapp.com":
-	default:
-		return messageLink{}, false
-	}
-	parts := strings.Split(strings.TrimSuffix(u.Path, "/"), "/")
-	if len(parts) != 5 || parts[0] != "" || parts[1] != "channels" {
-		return messageLink{}, false
-	}
-	g, e1 := config.ID(parts[2])
-	c, e2 := config.ID(parts[3])
-	m, e3 := config.ID(parts[4])
-	return messageLink{g, c, m}, e1 == nil && e2 == nil && e3 == nil
-}
-
 // Discord's REST Message does not necessarily include a guild ID. Always verify
 // the actual guild of the channel, including threads, before reading a message.
-func (a *App) resolve(ctx context.Context, link messageLink) (*discord.Message, bool) {
-	if _, ok := a.cfg.Guilds[link.guild]; !ok {
+func (a *App) resolve(ctx context.Context, link community.Message) (*discord.Message, bool) {
+	if _, ok := a.cfg.Guilds[link.Guild]; !ok {
 		return nil, false
 	}
-	ch, err := a.api.GetChannel(link.channel, rest.WithCtx(ctx))
+	ch, err := a.api.GetChannel(link.Channel, rest.WithCtx(ctx))
 	gc, ok := ch.(discord.GuildChannel)
-	if err != nil || !ok || gc.ID() != link.channel || gc.GuildID() != link.guild {
+	if err != nil || !ok || gc.ID() != link.Channel || gc.GuildID() != link.Guild {
 		return nil, false
 	}
 	if _, ok := ch.(discord.MessageChannel); !ok {
 		return nil, false
 	}
-	m, err := a.api.GetMessage(link.channel, link.message, rest.WithCtx(ctx))
-	if err != nil || m == nil || m.ID != link.message || m.ChannelID != link.channel || (m.GuildID != nil && *m.GuildID != link.guild) {
+	m, err := a.api.GetMessage(link.Channel, link.ID, rest.WithCtx(ctx))
+	if err != nil || m == nil || m.ID != link.ID || m.ChannelID != link.Channel || (m.GuildID != nil && *m.GuildID != link.Guild) {
 		return nil, false
 	}
 	return m, true
 }
 
 func (a *App) ownerMessage(ctx context.Context, who caller, d discord.SlashCommandInteractionData) reply {
-	link := messageLink{guild: who.guild, channel: who.channel}
+	link := community.Message{Guild: who.guild, Channel: who.channel}
 	var target *discord.Message
 	if raw, supplied := d.OptString("消息链接"); supplied {
-		dest, ok := parseLink(raw)
+		dest, ok := community.ParseMessageLink(raw)
 		if !ok {
 			return plain("消息链接格式无效，请复制 Discord 服务器内的消息链接。")
 		}
@@ -84,11 +60,11 @@ func (a *App) ownerMessage(ctx context.Context, who caller, d discord.SlashComma
 		}
 		if target != nil {
 			message.MessageReference = &discord.MessageReference{
-				GuildID: &link.guild, ChannelID: &link.channel, MessageID: &link.message, FailIfNotExists: true,
+				GuildID: &link.Guild, ChannelID: &link.Channel, MessageID: &link.ID, FailIfNotExists: true,
 			}
 		}
-		sent, err := a.api.CreateMessage(link.channel, message, rest.WithCtx(ctx))
-		if err != nil || sent == nil || sent.ID == 0 || sent.ChannelID != link.channel {
+		sent, err := a.api.CreateMessage(link.Channel, message, rest.WithCtx(ctx))
+		if err != nil || sent == nil || sent.ID == 0 || sent.ChannelID != link.Channel {
 			return plain("发送未获确认，请先检查目标频道和发送权限。")
 		}
 		return plain("已发送。")
@@ -110,7 +86,7 @@ func (a *App) ownerMessage(ctx context.Context, who caller, d discord.SlashComma
 	if target.Author.ID != a.botID {
 		return plain("只能撤回 Fox 发出的消息。")
 	}
-	if err := a.api.DeleteMessage(link.channel, target.ID, rest.WithCtx(ctx)); err != nil {
+	if err := a.api.DeleteMessage(link.Channel, target.ID, rest.WithCtx(ctx)); err != nil {
 		return plain("撤回未获确认，请检查原消息和权限。")
 	}
 	return plain("已撤回。")

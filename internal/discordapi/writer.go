@@ -77,6 +77,7 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 	quiet := &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}, Users: []ID{}, Roles: []ID{}}
 	msg := discord.MessageCreate{AllowedMentions: quiet}
 	ch := d.Channel
+	_, isDM := community.DMPart(d.Kind)
 	switch {
 	case d.Kind == "clear_snapshot" || d.Kind == "clear_card" || d.Kind == "delete_original":
 		if ch == 0 || d.Message == 0 {
@@ -124,8 +125,12 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return fail
 		}
 		msg.Content = d.Text
-	case d.Kind == "dm" || strings.HasPrefix(d.Kind, "dm_") || strings.HasPrefix(d.Kind, "receipt_"):
-		if d.User == 0 || d.Text == "" || view.Units(d.Text) > 4096 {
+	case isDM || strings.HasPrefix(d.Kind, "receipt_"):
+		limit := 4096
+		if isDM {
+			limit = 2000
+		}
+		if d.User == 0 || strings.TrimSpace(d.Text) == "" || view.Units(d.Text) > limit {
 			return fail
 		}
 		dm, err := w.API.CreateDMChannel(d.User, rest.WithCtx(ctx))
@@ -133,13 +138,10 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 			return fail
 		}
 		ch = dm.ID()
-		if strings.HasPrefix(d.Kind, "receipt_") {
-			msg.Embeds = []discord.Embed{{Description: d.Text}}
-		} else {
-			if view.Units(d.Text) > 2000 {
-				return fail
-			}
+		if isDM {
 			msg.Content = d.Text
+		} else {
+			msg.Embeds = []discord.Embed{{Description: d.Text}}
 		}
 	case d.Kind == "vote":
 		if d.CaseID <= 0 {

@@ -16,9 +16,9 @@ import (
 
 	"fox-dayi-bot/internal/catalog"
 	"fox-dayi-bot/internal/config"
+	"fox-dayi-bot/internal/moderation"
 	"fox-dayi-bot/internal/ops"
 	"fox-dayi-bot/internal/rehearsal"
-	"fox-dayi-bot/templates"
 )
 
 func main() {
@@ -50,8 +50,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *seed != "" {
-		if err := initializeNotices(ctx, *path, *seed, *confirm); err != nil {
-			slog.Error("文案校验失败", "reason", err.Error())
+		if err := initializeNotices(ctx, *path, *seed, *confirm, os.Stdout); err != nil {
+			slog.Error("文案初始化命令异常", "reason", err.Error())
 			os.Exit(1)
 		}
 		return
@@ -128,7 +128,7 @@ func run(ctx context.Context, path string, check bool, token string, start conne
 	}
 	defer store.Close()
 	if cfg.Workflows.Moderation {
-		if err := templates.Ready(ctx, store.DB()); err != nil {
+		if err := moderation.Ready(ctx, store.DB()); err != nil {
 			return err
 		}
 	}
