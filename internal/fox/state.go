@@ -73,6 +73,7 @@ const (
 	casesPanel
 	recordPanel
 	cancelPanel
+	settingsPanel
 )
 
 const (
@@ -188,9 +189,11 @@ func (p *panels) resolve(who caller, customID string, now time.Time) (action, st
 		valid = a.operation == "submit" && s.draft != nil
 	case confirmPanel:
 		valid = s.draft != nil && (a.operation == "confirm" ||
-			a.operation == "view" && s.draft.kind == "recallJob" && index < len(s.pages))
+			a.operation == "view" && (s.draft.kind == "recallJob" || s.draft.kind == "punish" || s.draft.kind == "revoke") && index < len(s.pages))
 	case cancelPanel:
 		valid = s.draft != nil && a.operation == "cancelOne" && index == 0
+	case settingsPanel:
+		valid = s.draft != nil && s.draft.settings != nil && a.operation == "cfg" && index < len(s.draft.settings.buttons)
 	case casesPanel:
 		valid = s.draft != nil && (a.operation == "reload" || (a.operation == "history" && index <= s.draft.last) || (a.operation == "filter" && index < len(s.draft.filters)) || (a.operation == "record" && index < len(s.draft.selections)))
 	case recordPanel:

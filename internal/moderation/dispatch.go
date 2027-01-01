@@ -203,5 +203,5 @@ func (e *Engine) ResumeUntil(admission, ctx context.Context) error {
 			issues = append(issues, err)
 		}
 	}
-	return errors.Join(issues...)
+	return errors.Join(errors.Join(issues...), e.resumeNotices(admission, ctx))
 }

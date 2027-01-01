@@ -186,7 +186,7 @@ func Ready(ctx context.Context, db *sql.DB) error {
 	if db == nil {
 		return ErrMissing
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,phase,notice FROM cases c WHERE phase IN ('waiting','preparing','executing','review') OR EXISTS(SELECT 1 FROM deliveries WHERE scope='case/'||c.id AND kind IN ('public','dm') AND state='queued')`)
+	rows, err := db.QueryContext(ctx, `SELECT id,phase,notice FROM cases c WHERE phase IN ('waiting','preparing','executing','review') OR EXISTS(SELECT 1 FROM deliveries WHERE scope='case/'||c.id AND (kind IN ('public','dm') OR kind GLOB 'dm_[0-9]*') AND state='queued')`)
 	if err != nil {
 		return err
 	}

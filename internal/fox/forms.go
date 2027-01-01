@@ -21,6 +21,7 @@ import (
 )
 
 type draft struct {
+	settings           *settings
 	page, last, filter int
 	filters            []string
 	selections         []int64
@@ -158,6 +159,9 @@ func (a *App) penaltyForm(ctx context.Context, e *events.InteractionCreate, who 
 	return a.modal(ctx, e, who, d, m)
 }
 func (a *App) ask(who caller, d draft, pages ...string) reply {
+	if (d.kind == "punish" || d.kind == "revoke") && len(pages) == 1 {
+		pages = templates.Split(pages[0], 4000)
+	}
 	s := panel{kind: confirmPanel, draft: &d, pages: pages, ownerOnly: d.job.Author != 0 && d.job.Author != who.user}
 	id := a.panels.add(who, s, a.now())
 	if id == "" {
@@ -219,6 +223,9 @@ func (a *App) submit(ctx context.Context, who caller, p community.Principal, act
 		return plain(expired)
 	}
 	d := *act.panel.draft
+	if d.settings != nil {
+		return a.submitSetting(ctx, who, *d.settings, data)
+	}
 	if d.kind == "broadcast" {
 		return a.submitBroadcast(ctx, who, p, d, data)
 	}

@@ -94,7 +94,7 @@ func respond(ctx context.Context, e *events.InteractionCreate, kind discord.Inte
 // An ephemeral panel can update directly when its entire reply is local.
 func updatePanel(ctx context.Context, e *events.InteractionCreate, r reply) error {
 	return respond(ctx, e, discord.InteractionResponseTypeUpdateMessage, discord.MessageUpdate{
-		Content: &r.text, Components: &r.rows, AllowedMentions: quiet,
+		Content: &r.text, Embeds: &r.embeds, Components: &r.rows, AllowedMentions: quiet,
 	})
 }
 
@@ -240,6 +240,14 @@ func (a *App) Handle(ctx context.Context, e *events.InteractionCreate) error {
 				return updatePanel(ctx, e, a.confirmation(act.id, act.panel, act.page))
 			}
 			return updatePanel(ctx, e, broadcastPage(act))
+		case "cfg":
+			s := *act.panel.draft.settings
+			if cmd := s.buttons[act.page]; cmd.modal {
+				if !a.panels.consume(act.id) {
+					return private(ctx, e, expired)
+				}
+				return a.settingForm(ctx, e, who, s, cmd)
+			}
 		case "new":
 			return a.broadcastForm(ctx, e, who, nil, 0)
 		case "edit":

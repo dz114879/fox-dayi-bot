@@ -74,14 +74,14 @@ func (r Reader) CheckGuild(ctx context.Context, id, bot ID, c config.Guild) []Fi
 			add(id, "检查已中断，部分频道待复核")
 			break
 		}
-		if reason := r.checkChannel(ctx, *g, *m, ch); reason != "" {
+		if reason := r.checkChannel(ctx, *g, *m, ch, slices.Contains(c.Logs, ch)); reason != "" {
 			add(ch, reason)
 		}
 	}
 	return issues
 }
 
-func (r Reader) checkChannel(ctx context.Context, g discord.RestGuild, m discord.Member, ch ID) string {
+func (r Reader) checkChannel(ctx context.Context, g discord.RestGuild, m discord.Member, ch ID, logTarget bool) string {
 	raw, err := r.channel(ctx, ch)
 	if err != nil || raw.GuildID() != g.ID {
 		return "频道无法读取或属于另一服务器"
@@ -101,6 +101,9 @@ func (r Reader) checkChannel(ctx context.Context, g discord.RestGuild, m discord
 		return "无法核对频道权限或私有子区资格"
 	}
 	need := discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | perm
+	if logTarget && !resolved.Has(discord.PermissionAttachFiles) {
+		return "管理日志缺少附加文件权限"
+	}
 	if !resolved.Has(need) {
 		return "请核对查看、读取历史、发送消息、嵌入链接及相应子区或语音权限"
 	}

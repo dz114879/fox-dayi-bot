@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fox-dayi-bot/internal/community"
+	"fox-dayi-bot/internal/config"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 )
@@ -231,6 +232,71 @@ func TestSilentAnnouncementFallback(t *testing.T) {
 		result := w.Deliver(t.Context(), community.Delivery{Kind: "public", Guild: 1, Channel: 10, Source: community.Message{ID: 200, Channel: 10, Guild: 1}, Text: "@everyone"})
 		if (count == 2) != (code == 404) || (result.Outcome == community.Done) != (code != 502) {
 			t.Fatal(code, count, result)
+		}
+	}
+}
+func TestNoticeMultipartAndQuietMentions(t *testing.T) {
+	files := []community.TextFile{{Name: "third-修改前.txt", Text: "**之前**\n@everyone\n"}, {Name: "third-修改后.txt", Text: "\nhttps://example.org/a\n🦊"}}
+	calls := 0
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/channels/70/messages" {
+			t.Fatal(r.URL)
+		}
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := map[string]string{}
+		for {
+			p, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			buf, err := io.ReadAll(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts[p.FileName()] = string(buf)
+		}
+		for _, f := range files {
+			if parts[f.Name] != f.Text {
+				t.Fatal(parts)
+			}
+		}
+		var body struct {
+			Embeds   []discord.Embed
+			Mentions *discord.AllowedMentions `json:"allowed_mentions"`
+		}
+		if err := json.Unmarshal([]byte(parts[""]), &body); err != nil || len(body.Embeds) != 1 || body.Mentions == nil || len(body.Mentions.Parse) != 0 || body.Mentions.RepliedUser {
+			t.Fatal(parts, err)
+		}
+		return response(200, `{"id":"310","channel_id":"70"}`), nil
+	})
+	result := w.Deliver(t.Context(), community.Delivery{Kind: "notice_log", Guild: 1, Channel: 70, Text: "测试 <@2>", Title: "处罚配置变更", Files: files})
+	if calls != 1 || result.Outcome != community.Done {
+		t.Fatal(calls, result)
+	}
+}
+func TestAttachFilesOnlyForLogs(t *testing.T) {
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/guilds/11":
+			perm := discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | discord.PermissionSendMessages
+			return response(200, fmt.Sprintf(`{"id":"11","owner_id":"1","roles":[{"id":"11","permissions":"%d"}]}`, perm)), nil
+		case "/guilds/11/members/99":
+			return response(200, `{"user":{"id":"99","bot":true},"roles":[]}`), nil
+		default:
+			return response(200, fmt.Sprintf(`{"id":"%s","type":0,"guild_id":"11"}`, strings.TrimPrefix(r.URL.Path, "/channels/"))), nil
+		}
+	})
+	for _, vote := range []ID{30, 32} {
+		found := w.CheckGuild(t.Context(), 11, 99, config.Guild{Vote: vote, Logs: []ID{30, 31}})
+		if len(found) != 2 || found[0].Resource != 30 || found[1].Resource != 31 || !strings.Contains(found[0].Reason, "附加文件") {
+			t.Fatal(found)
 		}
 	}
 }

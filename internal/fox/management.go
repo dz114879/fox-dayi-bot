@@ -83,6 +83,8 @@ func (a *App) workflowSlash(ctx context.Context, who caller, p community.Princip
 	m := a.jobs.mod
 	n, valid := number(d.String("编号"))
 	switch op {
+	case "配置":
+		return a.settingsHome(ctx, who)
 	case "详情":
 		if !valid {
 			return plain("请填写有效的处罚记录编号。")
@@ -217,6 +219,8 @@ func (a *App) workflowButton(ctx context.Context, who caller, p community.Princi
 		return plain(expired)
 	}
 	switch act.operation {
+	case "cfg":
+		return a.settingAction(ctx, who, p, act)
 	case "cancelOne":
 		return a.cancelOne(ctx, who, p, d.id)
 	case "history", "filter", "returnList", "reload":

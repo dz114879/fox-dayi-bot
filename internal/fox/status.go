@@ -3,13 +3,13 @@ package fox
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 
 	"fox-dayi-bot/internal/config"
 	"fox-dayi-bot/internal/ops"
-	"time"
 )
 
 func (a *App) ping(ctx context.Context, e *events.InteractionCreate, who caller) error {

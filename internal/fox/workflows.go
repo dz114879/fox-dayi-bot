@@ -121,6 +121,7 @@ func operationCommands() []discord.ApplicationCommandCreate {
 			sub("详情", "按记录编号查看分服结果和处理明细", number),
 			sub("撤销", "定位全局最近一次有效处罚", target),
 			sub("例外撤销", "逐项核对永久无法恢复的身份组（Owner）", target, stringOption("移除项", "原始移除操作编号", 19, true), basis),
+			sub("配置", "共同维护全服处罚原因、私信及公告"),
 			sub("预约列表", "查看正在等待的预约"),
 			sub("取消预约", "按编号选择一条预约", number),
 			sub("取消我的预约", "查看并确认取消本人的待执行预约"),

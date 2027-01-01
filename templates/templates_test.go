@@ -2,9 +2,11 @@ package templates
 
 import (
 	"errors"
+	"fmt"
 	"fox-dayi-bot/internal/storage"
 	"fox-dayi-bot/internal/view"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,5 +68,43 @@ func TestLosslessSplit(t *testing.T) {
 				t.Fatal(view.Units(p))
 			}
 		}
+	}
+}
+func TestSettingsCapacity(t *testing.T) {
+	c, err := (Seed{Third: "A", Cloud: "B", Flush: "C", Verify: "V", Appeal: "R"}).Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(c.Reasons); i <= 25; i++ {
+		key := fmt.Sprint(i)
+		c.Reasons = slices.Insert(c.Reasons, len(c.Reasons)-1, Reason{ID: key, Name: key, Essay: "third", Disabled: i == 25})
+	}
+	for i := len(c.Essays); i <= 24; i++ {
+		key := fmt.Sprint(i)
+		c.Essays = append(c.Essays, Essay{ID: key, Name: key, Body: "ok", Disabled: i == 24})
+	}
+	if err = c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Essays[24].Disabled = false
+	if c.Validate() == nil {
+		t.Fatal("accepted 25 essays")
+	}
+	c.Essays[24].Disabled = true
+	c.Reasons[24].Disabled = false
+	if c.Validate() == nil {
+		t.Fatal("accepted 25 presets")
+	}
+}
+func TestLongDirectSections(t *testing.T) {
+	s := Snapshot{Reason: "模拟", Body: strings.Repeat("字", 4000), Verify: strings.Repeat("🦊", 2000), Appeal: strings.Repeat("文", 4000)}
+	parts := s.Direct("影响", 1, 2, false)
+	for i, p := range parts {
+		if strings.TrimSpace(p) == "" || view.Units(p) > 2000 {
+			t.Fatal(i, len(p))
+		}
+	}
+	if !strings.HasSuffix(strings.Join(parts, ""), s.Body+"\n\n"+s.Verify+"\n\n"+s.Appeal) {
+		t.Fatal("lost content")
 	}
 }

@@ -111,6 +111,14 @@ func (w Writer) Deliver(ctx context.Context, d community.Delivery) community.Rec
 		} else {
 			msg.Embeds = []discord.Embed{{Title: d.Title, Description: d.Text, Footer: &discord.EmbedFooter{Text: d.Footer}}}
 		}
+	case d.Kind == "notice_log":
+		if ch == 0 || d.Text == "" || view.Units(d.Text) > 4096 {
+			return fail
+		}
+		msg.Embeds = []discord.Embed{{Title: d.Title, Description: d.Text}}
+		for _, f := range d.Files {
+			msg.Files = append(msg.Files, discord.NewFile(f.Name, "text/plain; charset=utf-8", strings.NewReader(f.Text)))
+		}
 	case d.Kind == "broadcast":
 		if view.Units(d.Text) > 2000 || d.Text == "" {
 			return fail

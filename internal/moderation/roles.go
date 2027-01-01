@@ -155,14 +155,17 @@ func (e *Engine) execute(ctx context.Context, c Case, scheduled bool) error {
 	return e.finish(ctx, c.ID, "remove")
 }
 
+func actionStatus(a Action) string {
+	label := map[string]string{"done": "已完成", "unknown": "待核实", "failed": "失败", "interrupted": "中断未执行", "held": "已持有", "exempt": "已豁免"}[a.State]
+	if label == "" {
+		return "待执行"
+	}
+	return label
+}
 func summary(list []Action) string {
 	var parts []string
 	for _, a := range list {
-		label := map[string]string{"done": "已完成", "unknown": "待核实", "failed": "失败", "interrupted": "中断未执行", "held": "已持有", "exempt": "已豁免"}[a.State]
-		if label == "" {
-			label = "待执行"
-		}
-		parts = append(parts, fmt.Sprintf("%d %s", a.Role, label))
+		parts = append(parts, fmt.Sprintf("%d %s", a.Role, actionStatus(a)))
 	}
 	return strings.Join(parts, "，")
 }

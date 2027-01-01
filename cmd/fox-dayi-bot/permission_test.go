@@ -46,7 +46,7 @@ func managementRead(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	case "GET /guilds/10/members/99":
 		fmt.Fprint(w, `{"user":{"id":"99","bot":true},"roles":["22"]}`)
 	case "GET /guilds/11":
-		perms := discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | discord.PermissionSendMessages
+		perms := discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | discord.PermissionAttachFiles | discord.PermissionSendMessages
 		fmt.Fprintf(w, `{"id":"11","owner_id":"1","roles":[{"id":"11","permissions":"%d"}]}`, perms)
 	case "GET /guilds/12":
 		fmt.Fprint(w, `{"id":"12","owner_id":"1","roles":[{"id":"12"}]}`)
@@ -107,7 +107,7 @@ func TestPermissionCheckOnlyReads(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/guilds/10":
-			perm := discord.PermissionManageRoles | discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | discord.PermissionSendMessages | discord.PermissionSendMessagesInThreads
+			perm := discord.PermissionManageRoles | discord.PermissionViewChannel | discord.PermissionReadMessageHistory | discord.PermissionEmbedLinks | discord.PermissionAttachFiles | discord.PermissionSendMessages | discord.PermissionSendMessagesInThreads
 			if bad.Load() {
 				perm &^= discord.PermissionManageRoles
 			}

@@ -188,7 +188,10 @@ type Receipt struct {
 	Snapshot bool
 }
 
+type TextFile struct{ Name, Text string }
+
 type Delivery struct {
+	Files  []TextFile
 	Kind   string
 	CaseID int64
 	// Guild identifies the destination; Source.Guild is the original message's guild.

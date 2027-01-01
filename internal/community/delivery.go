@@ -89,7 +89,7 @@ func (j Journal) send(ctx context.Context, scope string, target ID, d Delivery, 
 // identifiers before invoking the reporter: it may also write to SQLite.
 func RecoverWorkers(ctx context.Context, db *sql.DB, broadcasts, moderation bool, alert func(string, int64)) error {
 	rows, err := db.QueryContext(ctx, `UPDATE deliveries SET state='unknown',detail='上次投递中断，结果待核对'
- WHERE state='intent' AND ((? AND scope LIKE 'run/%') OR (? AND scope LIKE 'case/%') OR (? AND ?)) RETURNING scope`, broadcasts, moderation, broadcasts, moderation)
+ WHERE state='intent' AND ((? AND scope LIKE 'run/%') OR (? AND (scope LIKE 'case/%' OR scope LIKE 'notice/%')) OR (? AND ?)) RETURNING scope`, broadcasts, moderation, broadcasts, moderation)
 	if err != nil {
 		return err
 	}
@@ -109,6 +109,8 @@ func RecoverWorkers(ctx context.Context, db *sql.DB, broadcasts, moderation bool
 	for s := range scopes {
 		var id int64
 		switch {
+		case strings.HasPrefix(s, "notice/"):
+			continue // Configuration changes are reported in Discord, not the alert webhook.
 		case strings.HasPrefix(s, "case/"):
 			id, _ = strconv.ParseInt(strings.TrimPrefix(s, "case/"), 10, 64)
 			alert("delivery_unknown", id)

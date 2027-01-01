@@ -30,6 +30,9 @@ func FitsPublic(reason, specific, common string) bool {
 // Split preserves every byte, including separators. Prefer whole sections to
 // paragraphs, then lines, and only split a long line at a rune boundary.
 func Split(text string, limit int) []string {
+	if limit < 2 {
+		panic("split limit must fit a surrogate pair")
+	}
 	var parts []string
 	for view.Units(text) > limit {
 		end := 0
@@ -67,13 +70,19 @@ func (s Snapshot) Direct(impact string, weight, total int, test bool) []string {
 		if i < len(sections)-1 {
 			section += "\n\n"
 		}
-		if pending != "" && view.Units(pending+section) > 2000 {
+		if strings.TrimSpace(pending) != "" && view.Units(pending+section) > 2000 {
 			parts = append(parts, pending)
 			pending = ""
 		}
 		split := Split(pending+section, 2000)
+		if len(split) == 0 {
+			continue
+		}
 		parts = append(parts, split[:len(split)-1]...)
 		pending = split[len(split)-1]
 	}
-	return append(parts, pending)
+	if pending != "" {
+		parts = append(parts, pending)
+	}
+	return parts
 }

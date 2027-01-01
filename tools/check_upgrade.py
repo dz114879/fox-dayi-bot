@@ -16,14 +16,15 @@ import tempfile
 
 
 APP_ID = 0x464F5832
-CURRENT = 6
-SUPPORTED = "Go 结构 1～6"
+CURRENT = 7
+SUPPORTED = "Go 结构 1～7"
 V1 = {"hosts", "host_audit"}
 V2 = V1 | {"broadcast_allow", "broadcasts", "broadcast_runs", "cases", "target_locks",
            "case_results", "role_actions", "case_audit", "evidence", "votes", "ballots",
            "deliveries", "sqlite_sequence"}
 V3 = V2 | {"daily_operations"}
 TABLES = {1: V1, 2: V2, 3: V3, 4: V3, 5: V3, 6: V3 | {"notice_settings"}}
+TABLES[7] = TABLES[6] | {"notice_audit"}
 DRAFTS = "preview_broadcast_drafts"
 
 

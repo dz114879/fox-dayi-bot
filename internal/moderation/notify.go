@@ -6,15 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"fox-dayi-bot/internal/community"
 	"fox-dayi-bot/internal/storage"
 )
 
-func stamp(ms int64) string {
-	return time.UnixMilli(ms).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05 +08:00")
-}
 func (r Report) Description() string {
 	var b strings.Builder
 	mode := map[Mode]string{Normal: "普通", Remote: "远距", Appointment: "预约"}[r.Mode]
@@ -39,8 +35,7 @@ func PhaseText(phase string) string {
 	return label
 }
 
-// Report only delivery status to the creator. Remote message IDs, links to
-// management channels and internal diagnostics remain restricted to the owner.
+// Keep detailed diagnostics in the permission-checked inspection panel.
 func (r Report) receiptText() string {
 	var b strings.Builder
 	b.WriteString(r.Description() + "\n" + r.DMProgress())
@@ -247,7 +242,7 @@ func (r Report) ResultLabel(g GuildResult) string {
 	var details []string
 	for _, a := range r.Actions {
 		if a.Guild == g.Guild && a.Op == g.Op {
-			details = append(details, r.RoleLabel(a.Role)+" "+strings.TrimPrefix(summary([]Action{a}), a.Role.String()+" "))
+			details = append(details, r.RoleLabel(a.Role)+" "+actionStatus(a))
 		}
 	}
 	if len(details) > 0 {
