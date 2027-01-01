@@ -278,7 +278,7 @@ func Run(ctx context.Context, w io.Writer) error {
 			s.store.Close()
 		}
 	}()
-	fmt.Fprintln(w, "青丘 2.0 · 离线演练　使用模拟 Discord、可控时钟和临时数据库")
+	fmt.Fprintln(w, "青丘 2.1.0 · 离线演练　使用模拟 Discord、可控时钟和临时数据库")
 	for _, step := range []func() error{s.open, s.rules, s.broadcast, s.penalty, s.appointments} {
 		if err = step(); err != nil {
 			return err

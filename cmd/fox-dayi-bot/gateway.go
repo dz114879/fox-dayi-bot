@@ -92,7 +92,7 @@ func (s *service) recoverWorkflows() error {
 	rt, err := s.app.StartWorkflows(s.claims)
 	if err != nil {
 		s.alerts.Emit(ops.Recovery, 0)
-		return errors.New("后台任务恢复失败，请核对数据库和通知模板")
+		return errors.New("后台任务恢复失败，请核对数据库和处罚文案")
 	}
 	if rt != nil && rt.Broadcast != nil {
 		rt.Broadcast.Guilds = s.activeGuilds

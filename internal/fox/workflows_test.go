@@ -675,3 +675,74 @@ func TestBookingListAndWeightedProfile(t *testing.T) {
 		t.Fatal(d.Changes)
 	}
 }
+func TestCrossGuildBookingDoesNotDiscloseSource(t *testing.T) {
+	h, d := workflowsFixture(t)
+	h.call(trusted, targetMessage("预约送走", "44", false))
+	h.call(trusted, form(h.form.CustomID, choice("custom"), input("custom", "仅原服可见"), input("delay", "1m")))
+	saved := len(d.Sent)
+	d.Channels[200] = community.Channel{ID: 200, Guild: 20}
+	other := actorInfo{"4", "20", "200", nil}
+	msg := targetMessage("远距送走", "44", false)
+	msg["resolved"].(object)["messages"].(object)["88"].(object)["channel_id"] = "200"
+	expect(t, h.call(other, msg), "读取权限")
+	for _, id := range []community.ID{4, 99} {
+		d.Permissions[sim.Pair{Guild: 200, User: id}] = community.Access{View: true, History: true}
+	}
+	for _, mode := range []string{"愉悦送走", "预约送走", "远距送走"} {
+		msg["name"] = mode
+		r := h.call(other, msg)
+		expect(t, r, "预约编号：**#1**")
+		if r.button("取消预约") != "" || strings.Contains(r.Content, "仅原服可见") || strings.Contains(r.Content, "https://") {
+			t.Fatal(r)
+		}
+	}
+	if len(d.Sent) != saved || len(d.Changes) != 0 {
+		t.Fatal(d.Sent, d.Changes)
+	}
+}
+func TestBookingListCancelOnlySelected(t *testing.T) {
+	h, d := workflowsFixture(t)
+	d.Permissions[sim.Pair{Guild: 100, User: 3}] = community.Access{View: true, History: true}
+	for i, u := range []string{"44", "45", "46"} {
+		by := trusted
+		if i == 2 {
+			by = role
+		}
+		h.call(by, targetMessage("预约送走", u, false))
+		expect(t, h.call(by, form(h.form.CustomID, choice("plug"), input("delay", "1m"))), "等待执行")
+	}
+	list := subCommand("快速处罚", "预约列表")
+	r := h.call(trusted, list)
+	clickOne := click(r.button("详情 #2"))
+	expect(t, h.call(actorInfo{"2", "10", "101", nil}, clickOne), "只有发起人")
+	item := h.call(trusted, clickOne)
+	review := h.call(trusted, click(item.button("取消预约")))
+	expect(t, h.call(trusted, click(review.button("确认执行"))), "预约 #2 · 已取消")
+	r = h.call(trusted, list)
+	if r.button("详情 #1") == "" || r.button("详情 #2") != "" || r.button("详情 #3") == "" {
+		t.Fatal(r)
+	}
+	other := h.call(trusted, click(r.button("详情 #3")))
+	if other.button("取消预约") != "" {
+		t.Fatal(other)
+	}
+	var snapshots, cards, announcements int
+	for _, m := range d.Sent {
+		switch m.Kind {
+		case "appointment":
+			announcements++
+		case "clear_card", "clear_snapshot":
+			if m.CaseID != 2 || m.Channel != 111 {
+				t.Fatal(m)
+			}
+			if m.Kind == "clear_card" {
+				cards++
+			} else {
+				snapshots++
+			}
+		}
+	}
+	if snapshots != 1 || cards != 1 || announcements != 3 {
+		t.Fatal(d.Sent)
+	}
+}

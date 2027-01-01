@@ -300,3 +300,32 @@ func TestAttachFilesOnlyForLogs(t *testing.T) {
 		}
 	}
 }
+func TestDirectWire(t *testing.T) {
+	calls := 0
+	w := mockWriter(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		switch r.URL.Path {
+		case "/users/@me/channels":
+			var recipient struct {
+				ID string `json:"recipient_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&recipient); err != nil || recipient.ID != "22" {
+				t.Fatal(err, recipient)
+			}
+			return response(200, `{"id":"44","type":1}`), nil
+		case "/channels/44/messages":
+			var msg discord.MessageCreate
+			if err := json.NewDecoder(r.Body).Decode(&msg); err != nil || msg.Content != "**测试** @everyone\n<@22>" || len(msg.Embeds) != 0 || msg.AllowedMentions == nil || len(msg.AllowedMentions.Parse) > 0 || msg.AllowedMentions.RepliedUser {
+				t.Fatal(err, msg)
+			}
+			return response(200, `{"id":"812","channel_id":"44"}`), nil
+		default:
+			t.Fatal(r.URL)
+			return nil, nil
+		}
+	})
+	r := w.Deliver(t.Context(), community.Delivery{Kind: "dm_0002", Guild: 10, User: 22, Text: "**测试** @everyone\n<@22>"})
+	if calls != 2 || r.Outcome != community.Done || r.ID != 812 {
+		t.Fatal(calls, r)
+	}
+}

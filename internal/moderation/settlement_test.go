@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fox-dayi-bot/internal/community"
+	"fox-dayi-bot/internal/sim"
 	"fox-dayi-bot/internal/storage"
 )
 
@@ -78,4 +79,39 @@ func TestResolveRejectsPreviousRestoreAttempt(t *testing.T) {
 	r, err = f.Resolve(f.ctx, owner, second, true, "第二次已生效")
 	must(t, err)
 	check(t, r.Phase == "revoked" && r.Count == 0 && len(f.d.Changes) == 3, r)
+}
+func TestWeightedReviewAndPartialReversal(t *testing.T) {
+	f := setup(t)
+	r := req("double", 44)
+	r.Weight = 2
+	f.d.OnChange = func(a community.Change) community.Outcome {
+		if a.Guild == 6 {
+			return community.Unknown
+		}
+		return community.Done
+	}
+	pending := f.start(r)
+	check(t, pending.Count == 2 && pending.Effective && pending.Phase == "review" && len(f.sent("dm")) == 0 && len(f.sent("public")) == 0, pending)
+	f.restart()
+	// The remote removal succeeded but its acknowledgment was lost.
+	f.d.Members[sim.Pair{Guild: 6, User: 44}] = community.Member{Present: true, Roles: []ID{80}}
+	v, err := f.Resolve(f.ctx, owner, pending.Actions[1], true, "合成核实依据")
+	must(t, err)
+	check(t, v.Count == 2 && len(f.sent("dm")) == 1 && len(f.sent("public")) == 1, v)
+	info, err := f.Inspect(f.ctx, trusted, v.ID)
+	must(t, err)
+	check(t, len(info.Audit) == 0 && info.Vote != nil && len(info.Deliveries) > 0, info)
+	f.d.OnChange = func(a community.Change) community.Outcome {
+		if a.Guild == 6 {
+			return community.Failed
+		}
+		return community.Done
+	}
+	partial, err := f.Revoke(f.ctx, trusted, 44, nil)
+	must(t, err)
+	check(t, partial.Count == 2 && partial.Phase == "partial", partial)
+	f.d.OnChange = nil
+	final, err := f.Revoke(f.ctx, trusted, 44, nil)
+	must(t, err)
+	check(t, final.Count == 0 && final.Phase == "revoked" && len(f.d.Changes) == 5, final)
 }
